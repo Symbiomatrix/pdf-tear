@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8">
+<title>תולשים דפים</title>
+<meta name="description" content="פותחים PDF כמחברת, תולשים דפים, מסדרים אותם על השולחן ומציירים עליהם. הקובץ נשאר במכשיר.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="תולשים דפים מתוך PDF">
+<meta property="og:description" content="פותחים PDF כמחברת, תולשים דפים, מסדרים אותם על השולחן ומציירים עליהם.">
+<meta property="og:url" content="https://paruz.github.io/pdf-tear/">
+<meta property="og:image" content="https://paruz.github.io/pdf-tear/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="he_IL">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+@font-face{font-family:'Playpen Sans Hebrew';font-weight:400;font-display:swap;src:url(fonts/playpen-sans-hebrew-hebrew-400-normal.woff2) format('woff2');unicode-range:U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F}
+@font-face{font-family:'Playpen Sans Hebrew';font-weight:700;font-display:swap;src:url(fonts/playpen-sans-hebrew-hebrew-700-normal.woff2) format('woff2');unicode-range:U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F}
+@font-face{font-family:'Assistant';font-weight:500;font-display:swap;src:url(fonts/assistant-latin-500-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122}
+@font-face{font-family:'Assistant';font-weight:500;font-display:swap;src:url(fonts/assistant-hebrew-500-normal.woff2) format('woff2');unicode-range:U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F}
+@font-face{font-family:'Assistant';font-weight:700;font-display:swap;src:url(fonts/assistant-latin-700-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122}
+@font-face{font-family:'Assistant';font-weight:700;font-display:swap;src:url(fonts/assistant-hebrew-700-normal.woff2) format('woff2');unicode-range:U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F}
+:root{color-scheme:light;--bar:#fff;--ink:#1f1b16;--soft:#f1ece2;--line:#ddd5c6;--red:#c92f24;--desk:#eab530}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bar:#241f18;--ink:#f6efe2;--soft:#3a3227;--line:#4b4134;--red:#e2574a;--desk:#6b4e12}}
+:root[data-theme=dark]{color-scheme:dark;--bar:#241f18;--ink:#f6efe2;--soft:#3a3227;--line:#4b4134;--red:#e2574a;--desk:#6b4e12}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;display:flex;flex-direction:column;background:var(--desk);color:var(--ink);font:500 16px/1.4 Assistant,Arial,sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;border-radius:10px;min-height:44px;min-width:44px;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;touch-action:manipulation;white-space:nowrap}
+button:hover{background:var(--soft)}
+button:focus-visible{outline:3px solid var(--red);outline-offset:-3px}
+button:disabled{opacity:.35;cursor:default}
+svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+header,footer{background:var(--bar);flex:none;position:relative;z-index:3}
+header{display:flex;align-items:center;gap:4px;padding:4px 8px}
+h1{font:700 18px/1.2 'Playpen Sans Hebrew',Assistant,Arial,sans-serif;margin:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-inline-start:6px}
+.main{background:var(--red);color:#fff;font-weight:700;padding:0 14px}.main:hover{background:var(--red);filter:brightness(1.08)}
+:root[data-theme=dark] .main{color:#1b120c}
+#stage{flex:1;position:relative;overflow:hidden;touch-action:none;min-height:0}
+#c{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#hint,#toast{position:absolute;left:50%;transform:translateX(-50%);background:#1f1b16;color:#fff;border-radius:12px;padding:8px 14px;font-weight:700;text-align:center;pointer-events:none;width:max-content;max-width:calc(100% - 32px)}
+#hint{top:10px}#toast{bottom:14px}
+#back{position:absolute;left:0;top:0;background:#1f1b16;color:#fff;font-weight:700;box-shadow:0 2px 0 rgba(0,0,0,.25)}
+footer{padding:2px 8px max(4px,env(safe-area-inset-bottom,0px))}
+.row{display:flex;align-items:center;justify-content:center;gap:4px;min-height:48px;max-width:560px;margin:auto}
+#where{flex:1;text-align:center;font-variant-numeric:tabular-nums}
+#tools{border-top:1px solid var(--line)}
+#tools button{flex:1;flex-direction:column;gap:0;font-size:13px;min-height:52px;padding:4px 2px}
+#tools [aria-pressed=true]{background:var(--ink);color:var(--bar)}
+.sw{padding:0;flex:none}.sw i{width:26px;height:26px;border-radius:50%;background:var(--c);border:2px solid var(--bar);box-shadow:0 0 0 1px var(--line)}
+.sw[aria-pressed=true] i{box-shadow:0 0 0 3px var(--ink)}
+.sz i{border-radius:50%;background:currentColor;display:block}.sz[aria-pressed=true]{background:var(--soft)}
+.gap{width:1px;height:26px;background:var(--line);margin:0 4px}
+#menu{position:absolute;z-index:5;top:54px;inset-inline-end:8px;background:var(--bar);border-radius:14px;padding:6px;box-shadow:0 6px 0 rgba(0,0,0,.18);width:min(320px,calc(100% - 16px))}
+#menu button{width:100%;justify-content:flex-start;white-space:normal;text-align:start}
+#menu p,dialog p{margin:8px 10px;font-size:15px}
+dialog{border:0;border-radius:16px;background:var(--bar);color:var(--ink);max-width:min(360px,calc(100% - 32px));padding:16px}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+dialog h2{font:700 20px/1.3 'Playpen Sans Hebrew',Assistant,Arial,sans-serif;margin:0 10px}
+@media(max-width:420px){header .t{display:none}}
+</style></head><body>
+<header>
+ <h1 id="name" dir="auto">תולשים דפים</h1>
+ <button id="open" class="main">פתיחת PDF</button>
+ <button id="fit" aria-label="להראות את כל השולחן"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span class="t">כל השולחן</span></button>
+ <button id="more" aria-label="אפשרויות" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="3.5"/></svg></button>
+ <input id="file" type="file" accept="application/pdf,.pdf" hidden>
+</header>
+<div id="menu" hidden>
+ <button id="mSide">להעביר את הכריכה לצד השני</button>
+ <button id="mBack">להחזיר את כל הדפים למחברת</button>
+ <button id="mInk">למחוק את כל הציורים</button>
+ <button id="mClose">לסגור את הקובץ ולמחוק אותו מהדפדפן</button>
+ <p>הקובץ נפתח במכשיר שלך והדף הזה לא שולח אותו לשום מקום. הוא והציורים נשמרים בדפדפן הזה עד שסוגרים אותו.</p>
+</div>
+<div id="stage"><canvas id="c" role="img" aria-label="שולחן עם מחברת ודפים תלושים"></canvas>
+ <div id="hint" hidden></div>
+ <button id="back" hidden>חזרה למחברת</button>
+ <div id="toast" role="status" hidden></div>
+</div>
+<footer>
+ <div class="row" id="nav">
+  <button id="next" aria-label="לעמוד הבא"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+  <span id="where"></span>
+  <button id="prev" aria-label="לעמוד הקודם"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <button id="tear" class="main">לתלוש</button>
+ </div>
+ <div class="row" id="ink" hidden></div>
+ <div class="row" id="tools">
+  <button id="t-hand"><svg viewBox="0 0 24 24"><path d="M8 12V6a1.5 1.5 0 013 0v5-7a1.5 1.5 0 013 0v7-5a1.5 1.5 0 013 0v8c0 4-2 7-6 7-3 0-4.5-1.5-6-4l-2-3.500a1.5 1.5 0 012.5-1.500z"/></svg>יד</button>
+  <button id="t-pen"><svg viewBox="0 0 24 24"><path d="M4 20l1-5L16 4l4 4L9 19z"/></svg>עט</button>
+  <button id="t-marker"><svg viewBox="0 0 24 24"><path d="M9 14l7-10 5 4-8 9zM9 14l4 3-3 3H4z"/></svg>מרקר</button>
+  <button id="t-erase"><svg viewBox="0 0 24 24"><path d="M4 15L14 5l6 6-9 9H8zM9 10l6 6M11 20h9"/></svg>מחק</button>
+  <button id="undo"><svg viewBox="0 0 24 24"><path d="M9 6L4 11l5 5M4 11h10a5 5 0 010 10h-2"/></svg>ביטול</button>
+ </div>
+</footer>
+<dialog id="ask"><h2 id="askT"></h2><p id="askP"></p><div class="row"><button id="askY" class="main"></button><button id="askN">לא עכשיו</button></div></dialog>
+<script src="pdf.min.js"></script>
+<script src="sample.js"></script>
+<script src="app.js"></script>
+</body></html>
