@@ -19,7 +19,17 @@ let flip = null, rip = null, busy = false, live = null;   // page being turned, 
 
 const size = i => sizes[i] || sizes.find(Boolean) || { w: 210, h: 297 };
 const step = (i, d) => S.order[S.order.indexOf(i) + d] ?? -1;
-const bookPose = i => { const p = size(i); return { x: S.spine * (M + p.w / 2), y: p.h / 2, r: 0 }; };
+const pagePose = (i, side) => {
+  const p = size(i);
+  return {
+    x: side * (M + p.w / 2),
+    y: p.h / 2,
+    r: 0
+  };
+};
+
+const bookPose = i =>
+  pagePose(i, i === S.cur ? S.spine : -S.spine);
 const rot = (x, y, r) => [x * Math.cos(r) - y * Math.sin(r), x * Math.sin(r) + y * Math.cos(r)];
 const snap = () => ({ ...S, sheets: S.sheets.map(s => ({ ...s })), ink: { ...S.ink } });
 const mark = (was = snap()) => { past.push(was); if (past.length > 80) past.shift(); };
@@ -120,28 +130,123 @@ function turning(c, i, t) {                       // a page bending around the s
   c.restore();
 }
 function book(c) {
-  const s = S.spine, cur = S.cur < 0 ? -1 : S.cur, ref = cur < 0 ? S.sheets.at(-1)?.i ?? 0 : cur, p = size(ref), W = p.w + M;
-  const bx = (x, y, w, h) => c.fillRect(s > 0 ? x : -x - w, y, w, h);
-  c.fillStyle = 'rgba(50,30,0,.22)'; c.fillRect((s > 0 ? -2 : -W - 3) + 2, 1, W + 5, p.h + 5);
-  c.fillStyle = '#a3241b'; bx(-2, -3, W + 5, p.h + 6); c.fillStyle = '#c92f24'; bx(-2, -3, W + 4, p.h + 5);
-  if (cur < 0 && !flip) { c.fillStyle = '#fff'; c.font = "700 11px 'Playpen Sans Hebrew',Assistant,Arial,sans-serif"; c.textAlign = 'center'; c.direction = 'rtl'; c.fillText('כל הדפים על השולחן', s * W / 2, p.h / 2); }
-  const under = flip ? flip.under : rip ? step(cur, 1) : cur;
-  const left = under < 0 ? 0 : Math.min(5, S.order.length - S.order.indexOf(under));
-  c.fillStyle = '#e4ddcf'; for (let k = left - 1; k > 0; k--) { c.fillStyle = k % 2 ? '#fff' : '#ddd5c5'; bx(0, 0, W + k * .4, p.h + k * .4); }
-  const flat = i => { c.save(); put(c, bookPose(i), i); paper(c, i, s, false); c.restore(); };
-  if (under >= 0) flat(under);
-  const torn = S.sheets.filter(q => q.i < (under < 0 ? src.n : under)).at(-1)?.i ?? -1;
-  if (torn >= 0) { c.save(); put(c, bookPose(torn), torn); c.fillStyle = '#efe9dc'; const e = edge(torn, s); c.fill(e.stub); c.strokeStyle = 'rgba(60,45,20,.4)'; c.lineWidth = .3; c.stroke(e.stub); c.restore(); }
-  if (rip) {
-    const o = ripPose(), e = edge(rip.i, s), h = p.h;
-    c.save(); c.beginPath(); c.rect(-3000, rip.dir > 0 ? 0 : o.py, 6000, rip.dir > 0 ? o.py : h - o.py); c.clip(); put(c, bookPose(rip.i), rip.i); c.fillStyle = '#efe9dc'; c.fill(e.stub); c.restore();
-    c.save(); c.beginPath(); c.rect(s > 0 ? .5 : -3000, -3000, 2999.5, 6000); c.clip(); sheet(c, o, rip.i, s, rip.p * .6); c.restore();
+  const s = S.spine;
+  const cur = S.cur;
+  const prev = cur < 0 ? -1 : step(cur, -1);
+  const next = cur < 0 ? -1 : step(cur, 1);
+
+  const active = flip ? flip.under : rip ? next : cur;
+  const other = flip
+    ? (flip.d > 0 ? prev : step(flip.i, -1))
+    : prev;
+
+  const ids = [active, other].filter(i => i >= 0);
+  const W = Math.max(M + 1, ...ids.map(i => size(i).w + M));
+  const H = Math.max(1, ...ids.map(i => size(i).h));
+
+  // Notebook cover across both pages.
+  c.fillStyle = 'rgba(50,30,0,.22)';
+  c.fillRect(-W - 3, 1, 2 * W + 6, H + 5);
+
+  c.fillStyle = '#a3241b';
+  c.fillRect(-W - 2, -3, 2 * W + 4, H + 6);
+
+  c.fillStyle = '#c92f24';
+  c.fillRect(-W - 1, -3, 2 * W + 2, H + 5);
+
+  const flat = (i, side) => {
+    if (i < 0) return;
+    c.save();
+    put(c, pagePose(i, side), i);
+    paper(c, i, side, false);
+    c.restore();
+  };
+
+  // Current page and the page facing it.
+  flat(active, s);
+  flat(other, -s);
+
+  if (cur < 0 && !flip) {
+    c.fillStyle = '#fff';
+    c.font = "700 11px 'Playpen Sans Hebrew',Assistant,Arial,sans-serif";
+    c.textAlign = 'center';
+    c.direction = 'rtl';
+    c.fillText('כל הדפים על השולחן', 0, H / 2);
   }
-  if (flip) { const k = flip.t; c.fillStyle = `rgba(40,30,15,${.18 * (1 - k)})`; if (under >= 0) bx(0, 0, W, p.h); turning(c, flip.i, k); }
-  const e = edge(ref, s); c.lineCap = 'round';     // the spiral
-  for (let k = 0; k < e.n; k++) { const y = e.y0 + k * HOLE, a = s * (M - EDGE), b = -s * 3.5;
-    for (const [w, q, d] of [[2, '#2b2621', 0], [.7, '#b9b0a4', -.4]]) { c.strokeStyle = q; c.lineWidth = w; c.beginPath(); c.moveTo(a, y + d); c.quadraticCurveTo((a + b) / 2, y - 3 + d, b, y + d); c.stroke(); } }
-}
+
+  // Torn pages leave their narrow stubs attached to the binding.
+  const stubPage =
+    S.sheets.filter(q => q.i < (active < 0 ? src.n : active)).at(-1)?.i ?? -1;
+
+  if (stubPage >= 0) {
+    c.save();
+    put(c, pagePose(stubPage, s), stubPage);
+    c.fillStyle = '#efe9dc';
+    const e = edge(stubPage, s);
+    c.fill(e.stub);
+    c.strokeStyle = 'rgba(60,45,20,.4)';
+    c.lineWidth = .3;
+    c.stroke(e.stub);
+    c.restore();
+  }
+
+  // Page being torn.
+  if (rip) {
+    const o = ripPose();
+    const e = edge(rip.i, s);
+    const h = size(rip.i).h;
+
+    c.save();
+    c.beginPath();
+    c.rect(
+      -3000,
+      rip.dir > 0 ? 0 : o.py,
+      6000,
+      rip.dir > 0 ? o.py : h - o.py
+    );
+    c.clip();
+
+    put(c, pagePose(rip.i, s), rip.i);
+    c.fillStyle = '#efe9dc';
+    c.fill(e.stub);
+    c.restore();
+
+    c.save();
+    c.beginPath();
+    c.rect(s > 0 ? .5 : -3000, -3000, 2999.5, 6000);
+    c.clip();
+    sheet(c, o, rip.i, s, rip.p * .6);
+    c.restore();
+  }
+
+  // Curl animation.
+  if (flip) {
+    c.fillStyle = `rgba(40,30,15,${.18 * (1 - flip.t)})`;
+    turning(c, flip.i, flip.t);
+  }
+
+  // Spiral.
+  const e = edge(cur >= 0 ? cur : (ids[0] ?? 0), s);
+  c.lineCap = 'round';
+
+  for (let k = 0; k < e.n; k++) {
+    const y = e.y0 + k * HOLE;
+    const a = s * (M - EDGE);
+    const b = -s * 3.5;
+
+    for (const [w, q, d] of [
+      [2, '#2b2621', 0],
+      [.7, '#b9b0a4', -.4]
+    ]) {
+      c.strokeStyle = q;
+      c.lineWidth = w;
+      c.beginPath();
+      c.moveTo(a, y + d);
+      c.quadraticCurveTo((a + b) / 2, y - 3 + d, b, y + d);
+      c.stroke();
+    }
+  }
+
 function draw() {
   const css = getComputedStyle(document.body).backgroundColor, { x, y, z } = view;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = css || '#eab530'; ctx.fillRect(0, 0, vw, vh);
@@ -199,9 +304,31 @@ function goTo(x0, y0, x1, y1, ms = 350, pad = 14, top = 0) {
   return tween(ms, t => { view = { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t) }; });
 }
 function bounds() {
-  const p = size(Math.max(0, S.cur)), W = p.w + M, b = S.spine > 0 ? [-5, -4, W + 5, p.h + 5] : [-W - 5, -4, 5, p.h + 5];
-  for (const s of S.sheets) { const q = size(s.i), c = Math.abs(Math.cos(s.r)), n = Math.abs(Math.sin(s.r)), w = (q.w / 2 + M) * c + q.h / 2 * n, h = q.h / 2 * c + (q.w / 2 + M) * n;
-    b[0] = Math.min(b[0], s.x - w); b[1] = Math.min(b[1], s.y - h); b[2] = Math.max(b[2], s.x + w); b[3] = Math.max(b[3], s.y + h); }
+  const ids = [S.cur, step(S.cur, -1)].filter(i => i >= 0);
+
+  const W = Math.max(
+    M + 1,
+    ...ids.map(i => size(i).w + M)
+  );
+
+  const H = Math.max(1, ...ids.map(i => size(i).h));
+
+  const b = [-W - 5, -4, W + 5, H + 5];
+
+  for (const s of S.sheets) {
+    const q = size(s.i);
+    const c = Math.abs(Math.cos(s.r));
+    const n = Math.abs(Math.sin(s.r));
+
+    const w = (q.w / 2 + M) * c + q.h / 2 * n;
+    const h = q.h / 2 * c + (q.w / 2 + M) * n;
+
+    b[0] = Math.min(b[0], s.x - w);
+    b[1] = Math.min(b[1], s.y - h);
+    b[2] = Math.max(b[2], s.x + w);
+    b[3] = Math.max(b[3], s.y + h);
+  }
+
   return b;
 }
 const fit = ms => goTo(...bounds(), ms, 14, $('hint').hidden ? 0 : 44);   // keep the hint off the notebook
@@ -253,9 +380,50 @@ const at = e => { const r = stage.getBoundingClientRect(); return { x: e.clientX
 const world = p => ({ x: (p.x - view.x) / view.z, y: (p.y - view.y) / view.z });
 const local = (o, i, w) => { const p = size(i), [x, y] = rot(w.x - o.x, w.y - o.y, -o.r); return { x: x + p.w / 2, y: y + p.h / 2 }; };
 function hit(w) {
-  const inside = (o, i, s) => { const q = local(o, i, w), p = size(i); return q.y >= 0 && q.y <= p.h && q.x >= (s > 0 ? -M : 0) && q.x <= p.w + (s > 0 ? 0 : M) ? q : null; };
-  for (let k = S.sheets.length - 1; k >= 0; k--) { const o = S.sheets[k], q = inside(o, o.i, o.s); if (q) return { i: o.i, o, q }; }
-  if (S.cur >= 0) { const o = bookPose(S.cur), q = inside(o, S.cur, S.spine); if (q) return { i: S.cur, o, q, book: true }; }
+  const inside = (o, i, s) => {
+    const q = local(o, i, w);
+    const p = size(i);
+
+    return q.y >= 0 &&
+      q.y <= p.h &&
+      q.x >= (s > 0 ? -M : 0) &&
+      q.x <= p.w + (s > 0 ? 0 : M)
+        ? q
+        : null;
+  };
+
+  // Detached pages first.
+  for (let k = S.sheets.length - 1; k >= 0; k--) {
+    const o = S.sheets[k];
+    const q = inside(o, o.i, o.s);
+
+    if (q) return { i: o.i, o, q };
+  }
+
+  // Both pages in the open notebook.
+  if (S.cur >= 0) {
+    const pages = [
+      { i: step(S.cur, -1), side: -S.spine },
+      { i: S.cur, side: S.spine }
+    ];
+
+    for (const page of pages) {
+      if (page.i < 0) continue;
+
+      const o = pagePose(page.i, page.side);
+      const q = inside(o, page.i, page.side);
+
+      if (q) {
+        return {
+          i: page.i,
+          o,
+          q,
+          book: true,
+          current: page.i === S.cur
+        };
+      }
+    }
+  }
 }
 const wideOf = (o, i) => { const p = size(i); return (p.w + M) * Math.abs(Math.cos(o.r)) + p.h * Math.abs(Math.sin(o.r)); };
 const tallOf = (o, i) => { const p = size(i); return p.h * Math.abs(Math.cos(o.r)) + (p.w + M) * Math.abs(Math.sin(o.r)); };
@@ -396,13 +564,88 @@ async function load(blob, name, state) {
   } catch (e) { console.warn(e); doc?.destroy(); toast(e?.name === 'PasswordException' ? 'הקובץ מוגן בסיסמה, ואת זה עוד אי אפשר לפתוח כאן' : 'לא הצלחתי לפתוח את הקובץ. האם זה PDF?'); return false; }
 }
 const range = n => Array.from({ length: n }, (_, i) => i);
-function clean(q, n) {                            // also brings states saved before pages could change places up to date
-  const num = v => typeof v === 'number' && isFinite(v) && Math.abs(v) < 1e5, page = i => Number.isInteger(i) && i >= 0 && i < n, seen = new Set(), ink = {};
-  const sheets = (Array.isArray(q?.sheets) ? q.sheets : []).filter(s => s && page(s.i) && num(s.x) && num(s.y) && num(s.r) && !seen.has(s.i) && seen.add(s.i)).map(s => ({ i: s.i, s: s.s > 0 ? 1 : -1, x: s.x, y: s.y, r: s.r }));
-  for (const i in q?.ink || {}) if (page(+i) && Array.isArray(q.ink[i])) ink[i] = q.ink[i].filter(s => s && /^#[0-9a-f]{6}$/i.test(s.c) && num(s.w) && s.w > 0 && Array.isArray(s.p) && s.p.length > 1 && s.p.length % 2 === 0 && s.p.every(num)).map(s => ({ c: s.c, w: s.w, m: s.m ? 1 : 0, p: s.p }));
-  const order = []; for (const i of Array.isArray(q?.order) ? q.order : []) if (page(i) && !seen.has(i)) { seen.add(i); order.push(i); }
-  for (const i of range(n)) if (!seen.has(i)) order.push(i);
-  return { cur: order.includes(q?.cur) ? q.cur : order[0] ?? -1, spine: q?.spine > 0 ? 1 : -1, order, sheets, ink, tore: !!q?.tore };
+function clean(q, n) {
+  const num = v =>
+    typeof v === 'number' && isFinite(v) && Math.abs(v) < 1e5;
+
+  const page = i =>
+    Number.isInteger(i) && i >= 0 && i < n;
+
+  const seen = new Set();
+  const ink = {};
+
+  const sheets = (Array.isArray(q?.sheets) ? q.sheets : [])
+    .filter(s =>
+      s &&
+      page(s.i) &&
+      num(s.x) &&
+      num(s.y) &&
+      num(s.r) &&
+      !seen.has(s.i) &&
+      seen.add(s.i)
+    )
+    .map(s => ({
+      i: s.i,
+      s: s.s > 0 ? 1 : -1,
+      x: s.x,
+      y: s.y,
+      r: s.r
+    }));
+
+  for (const i in q?.ink || {}) {
+    if (page(+i) && Array.isArray(q.ink[i])) {
+      ink[i] = q.ink[i]
+        .filter(s =>
+          s &&
+          /^#[0-9a-f]{6}$/i.test(s.c) &&
+          num(s.w) &&
+          s.w > 0 &&
+          Array.isArray(s.p) &&
+          s.p.length > 1 &&
+          s.p.length % 2 === 0 &&
+          s.p.every(num)
+        )
+        .map(s => ({
+          c: s.c,
+          w: s.w,
+          m: s.m ? 1 : 0,
+          p: s.p
+        }));
+    }
+  }
+
+  const order = [];
+
+  for (const i of Array.isArray(q?.order) ? q.order : []) {
+    if (page(i) && !seen.has(i)) {
+      seen.add(i);
+      order.push(i);
+    }
+  }
+
+  for (let i = 0; i < n; i++) {
+    if (!seen.has(i)) order.push(i);
+  }
+
+  let cur = order.includes(q?.cur)
+    ? q.cur
+    : order[0] ?? -1;
+
+  // Old sessions opened on page 1; move to page 2
+  // so page 1 is visible opposite it.
+  if (q?.spread !== 2 && cur === order[0] && order.length > 1) {
+    cur = order[1];
+  }
+
+  return {
+    cur,
+    spine: q?.spine > 0 ? 1 : -1,
+    order,
+    sheets,
+    ink,
+    tore: !!q?.tore,
+    spread: 2
+  };
 }
 function use(s, sz, state, blob, name) {
   src.close?.(); gen++; for (const i in bits) if (bits[i].cv) bits[i].cv.width = 0;
