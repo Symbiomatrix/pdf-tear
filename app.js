@@ -420,48 +420,96 @@ async function unpack(f) {                        // null: not a saved desk
   const m = MAGIC.exec(await f.slice(0, 24).text()); if (!m) return null;
   const a = m[0].length, b = a + +m[1], d = JSON.parse(await f.slice(a, b).text()); return { name: String(d.name || ''), S: d.S, pdf: f.size > b ? f.slice(b, f.size, 'application/pdf') : null };
 }
-
 async function saveFile() {
   const filename = (fileName || 'PDF Tear')
     .replace(/[\\/:*?"<>|]/g, ' ') + '.tear';
 
   const blob = pack();
 
-  // Native Android: use the system Save As dialog.
-  if (window.Capacitor?.isNativePlatform?.()) {
-    try {
-      const reader = new FileReader();
-      const data = await new Promise((resolve, reject) => {
-        reader.onload = () => resolve(reader.result.split(',')[1]);
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-      });
-
-      const result = await window.Capacitor.Plugins.SaveFile.save({
-        filename,
-        data
-      });
-
-      if (!result.cancelled) {
-        toast('Session saved successfully.');
-      }
-    } catch (e) {
-      console.error('Save failed:', e);
-      toast('Could not save the session.');
-    }
+  if (!blob || blob.size === 0) {
+    toast('Cannot save an empty session.');
     return;
   }
 
-  // Regular browser fallback.
+  if (window.Capacitor?.isNativePlatform?.()) {
+    const plugin = window.Capacitor?.Plugins?.SaveFile;
+
+    if (!plugin) {
+      console.error('SaveFile plugin is unavailable');
+      toast('Save functionality is unavailable.');
+      return;
+    }
+
+    let started = false;
+
+    try {
+      const result = await plugin.begin({ filename });
+
+      if (result.cancelled) return;
+
+      started = true;
+
+      const chunkSize = 192 * 1024;
+
+      for (let offset = 0; offset < blob.size; offset += chunkSize) {
+        const chunk = blob.slice(
+          offset,
+          Math.min(offset + chunkSize, blob.size)
+        );
+
+        const data = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+
+          reader.onload = () => {
+            const value = reader.result;
+            if (typeof value !== 'string') {
+              reject(new Error('Invalid file data'));
+              return;
+            }
+            resolve(value.substring(value.indexOf(',') + 1));
+          };
+
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(chunk);
+        });
+
+        await plugin.writeChunk({ data });
+      }
+
+      await plugin.finish();
+      started = false;
+
+      toast('Session saved successfully.');
+
+    } catch (e) {
+      console.error('Save failed:', e);
+
+      if (started) {
+        try {
+          await plugin.abort();
+        } catch (abortError) {
+          console.error('Save cleanup failed:', abortError);
+        }
+      }
+
+      toast('Could not save the session: ' + (e.message || e));
+    }
+
+    return;
+  }
+
   const u = URL.createObjectURL(blob);
   const a = document.createElement('a');
+
   a.href = u;
   a.download = filename;
+
   document.body.append(a);
   a.click();
   a.remove();
 
   setTimeout(() => URL.revokeObjectURL(u), 60000);
+
   toast('Session saved. Load it from the menu.');
 }
 async function choose(f) {
