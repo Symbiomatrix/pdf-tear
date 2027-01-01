@@ -292,22 +292,27 @@ function giveBack(i, where) {
   mark();
 
   const current = S.cur;
-  let k = 0;
+  let k = 0, makeCur = true;
 
   if (where === 'home') {
     k = S.order.indexOf(Math.max(-1, ...S.order.filter(v => v < i))) + 1;
   } else if (current >= 0) {
-    k = S.order.indexOf(current) + (where === 'after' ? 1 : 0);
+    // "before" → torn page lands on the left side of the spread;
+    // "after"  → torn page lands on the right side.
+    // If that side is the binding side (S.spine), the torn page becomes the
+    // current page and the old current moves to the facing side; otherwise
+    // the torn page becomes the facing page and the current page stays put.
+    const onSpine = (where === 'after' ? 1 : -1) === S.spine;
+    k = S.order.indexOf(current) + (onSpine ? 1 : 0);
+    makeCur = onSpine;
   }
 
   S.order = [...S.order.slice(0, k), i, ...S.order.slice(k)];
   S.sheets = S.sheets.filter(s => s.i !== i);
-
-  // "Before": current page stays anchored.
-  // "After": inserted page becomes the new anchor.
-  S.cur = where === 'after' || where === 'home' ? i : current;
+  S.cur = makeCur ? i : current;
 
   sel = null;
+  fit();          // re-frame so the new spread is actually visible
   changed();
 }
 async function quarter(i) {
