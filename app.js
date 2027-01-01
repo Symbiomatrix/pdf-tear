@@ -101,8 +101,10 @@ function sheet(c, o, i, s, lift = 0) {
   c.save(); put(c, o, i); paper(c, i, s, true); c.restore();
 }
 function ripPose() {                              // the page swings around the point where it is still attached
-  const { i, p, dir } = rip, h = size(i).h, o = bookPose(i), py = dir > 0 ? p * h : (1 - p) * h, px = S.spine * (M - EDGE);
-  const a = S.spine * dir * p * p * .13, [x, y] = rot(o.x - px, o.y - py, a);
+  const { i, p, dir } = rip, h = size(i).h, o = bookPose(i), py = dir > 0 ? p * h : (1 - p) * h;
+  const side = i === S.cur ? S.spine : -S.spine;
+  const px = side * (M - EDGE);
+  const a = side * dir * p * p * .13, [x, y] = rot(o.x - px, o.y - py, a);
   return { x: px + x, y: py + y + dir * p * p * 5, r: a, py };
 }
 function turning(c, i, t) {                       // a page bending around the spiral, in vertical strips
@@ -131,17 +133,13 @@ function book(c) {
   const prev = cur < 0 ? -1 : step(cur, -1);
   const next = cur < 0 ? -1 : step(cur, 1);
 
-  // The spread: the current page beside the spiral, the page facing it on the
-  // other side. While a page turns, the page underneath shows; while a page
-  // tears, the next page is already under it. A page never just disappears.
-  const active = flip ? flip.under : rip ? next : cur;
-  const other = flip ? (flip.d > 0 ? prev : step(flip.i, -1)) : prev;
+  const active = flip ? flip.under : rip && rip.i === cur ? next : cur;
+  const other = flip ? (flip.d > 0 ? prev : step(flip.i, -1)) : rip && rip.i === prev ? step(prev, -1) : prev;
 
   const ids = [active, other].filter(i => i >= 0);
   const W = Math.max(M + 1, ...ids.map(i => size(i).w + M));
   const H = Math.max(1, ...ids.map(i => size(i).h));
 
-  // Notebook cover across both pages.
   c.fillStyle = 'rgba(50,30,0,.22)';
   c.fillRect(-W - 3, 1, 2 * W + 6, H + 5);
 
@@ -151,32 +149,30 @@ function book(c) {
   c.fillStyle = '#c92f24';
   c.fillRect(-W - 1, -3, 2 * W + 2, H + 5);
 
-  // The pages still in the notebook, seen edge-on: thin alternating slivers.
   const left = active < 0 ? 0 : Math.min(5, S.order.length - S.order.indexOf(active));
   for (let k = left - 1; k > 0; k--) { c.fillStyle = k % 2 ? '#fff' : '#ddd5c5'; c.fillRect(-W - k * .4, 0, 2 * W + k * .8, H + k * .4); }
 
   const flat = (i, side) => { c.save(); put(c, pagePose(i, side), i); paper(c, i, side, false); c.restore(); };
 
-  // The page being turned to, or the page already under a tearing page, and
-  // the page facing it. Whatever the hand does, one half of the spread stays put.
   flat(active, s);
   flat(other, -s);
 
   if (cur < 0 && !flip) { c.fillStyle = '#fff'; c.font = "700 11px 'Playpen Sans Hebrew',Assistant,Arial,sans-serif"; c.textAlign = 'center'; c.direction = 'rtl'; c.fillText('כל הדפים על השולחן', 0, H / 2); }
 
-  // A torn page leaves a narrow stub attached to the binding.
-  const stub = S.sheets.filter(q => q.i < (active < 0 ? src.n : active)).at(-1)?.i ?? -1;
-  if (stub >= 0) { c.save(); put(c, pagePose(stub, s), stub); c.fillStyle = '#efe9dc'; const e = edge(stub, s); c.fill(e.stub); c.strokeStyle = 'rgba(60,45,20,.4)'; c.lineWidth = .3; c.stroke(e.stub); c.restore(); }
-
-  // The page swinging free while it is being torn; the page below already waits.
-  if (rip) {
-    const o = ripPose(), e = edge(rip.i, s), h = size(rip.i).h;
-    c.save(); c.beginPath(); c.rect(-3000, rip.dir > 0 ? 0 : o.py, 6000, rip.dir > 0 ? o.py : h - o.py); c.clip(); put(c, pagePose(rip.i, s), rip.i); c.fillStyle = '#efe9dc'; c.fill(e.stub); c.restore();
-    c.save(); c.beginPath(); c.rect(s > 0 ? .5 : -3000, -3000, 2999.5, 6000); c.clip(); sheet(c, o, rip.i, s, rip.p * .6); c.restore();
+  const stubSheet = S.sheets.filter(q => q.i < (active < 0 ? src.n : active)).at(-1);
+  if (stubSheet) {
+    const ss = stubSheet.s;
+    c.save(); put(c, pagePose(stubSheet.i, ss), stubSheet.i); c.fillStyle = '#efe9dc';
+    const e = edge(stubSheet.i, ss); c.fill(e.stub); c.strokeStyle = 'rgba(60,45,20,.4)'; c.lineWidth = .3; c.stroke(e.stub); c.restore();
   }
 
-  // A page being turned sweeps across the spiral and comes to rest on the
-  // other half of the spread - it stays in the notebook, it does not vanish.
+  if (rip) {
+    const side = rip.i === S.cur ? S.spine : -S.spine;
+    const o = ripPose(), e = edge(rip.i, side), h = size(rip.i).h;
+    c.save(); c.beginPath(); c.rect(-3000, rip.dir > 0 ? 0 : o.py, 6000, rip.dir > 0 ? o.py : h - o.py); c.clip(); put(c, pagePose(rip.i, side), rip.i); c.fillStyle = '#efe9dc'; c.fill(e.stub); c.restore();
+    c.save(); c.beginPath(); c.rect(side > 0 ? .5 : -3000, -3000, 2999.5, 6000); c.clip(); sheet(c, o, rip.i, side, rip.p * .6); c.restore();
+  }
+
   if (flip) {
     const k = flip.t;
     c.fillStyle = `rgba(40,30,15,${(.18 * (1 - k)).toFixed(3)})`;
@@ -184,7 +180,6 @@ function book(c) {
     turning(c, flip.i, k);
   }
 
-  // The spiral, in the middle of the spread.
   const e = edge(active >= 0 ? active : other >= 0 ? other : (S.sheets.at(-1)?.i ?? 0), s); c.lineCap = 'round';
   for (let k = 0; k < e.n; k++) { const y = e.y0 + k * HOLE, a = s * (M - EDGE), b = -s * 3.5;
     for (const [w, q, d] of [[2, '#2b2621', 0], [.7, '#b9b0a4', -.4]]) { c.strokeStyle = q; c.lineWidth = w; c.beginPath(); c.moveTo(a, y + d); c.quadraticCurveTo((a + b) / 2, y - 3 + d, b, y + d); c.stroke(); } }
@@ -272,7 +267,8 @@ async function endFlip(d, go) {
 }
 function pull(pose) {                             // the page leaves the notebook and becomes a sheet
   const i = rip.i; mark(); const nx = step(i, 1), pv = step(i, -1);
-  const s = { i, s: S.spine, x: pose.x, y: pose.y, r: pose.r, lift: 1 };
+  const side = i === S.cur ? S.spine : -S.spine;
+  const s = { i, s: side, x: pose.x, y: pose.y, r: pose.r, lift: 1 };
   S.sheets.push(s); S.order = S.order.filter(k => k !== i); S.cur = nx >= 0 ? nx : pv; S.tore = true; rip = null; sel = i; buzz(25); return s;
 }
 async function tearNow() {
@@ -397,7 +393,7 @@ stage.addEventListener('pointermove', e => {
     if (Math.hypot(dx, dy) < 8) return; tap = null; const h = d.h;
     if (!h || big(h) || (h.book && busy)) d.kind = 'pan';
     else if (!h.book) { mark(); d.kind = 'sheet'; d.s = S.sheets.find(s => s.i === h.i); S.sheets = S.sheets.filter(s => s !== d.s).concat(d.s); d.g = [d.w.x - d.s.x, d.w.y - d.s.y]; d.s.lift = 1; sel = h.i; }
-    else if (Math.abs(dy) > Math.abs(dx)) { d.kind = 'rip'; d.q = h.q; rip = { i: S.cur, p: 0, dir: Math.sign(dy) }; sel = null; }
+    else if (Math.abs(dy) > Math.abs(dx)) { d.kind = 'rip'; d.q = h.q; rip = { i: h.i, p: 0, dir: Math.sign(dy) }; sel = null; }
     else { const way = Math.sign(dx) === -S.spine ? 1 : -1, to = step(S.cur, way); sel = null; // towards the spiral = next page
       if (to < 0) { d.kind = 'pan'; d.stuck = true; } else { d.kind = 'flip'; d.d = way; d.sx = Math.sign(dx); flip = way > 0 ? { i: S.cur, under: to, t: 0 } : { i: to, under: S.cur, t: 1 }; } }
   }
