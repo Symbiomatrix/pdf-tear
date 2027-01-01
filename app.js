@@ -287,7 +287,7 @@ async function tearNow() {
   busy = false; changed(); const left = (to.x - p.w / 2) * view.z + view.x, right = (to.x + p.w / 2) * view.z + view.x;
   if (tool === 'hand' && ((to.y + p.h / 2) * view.z + view.y > vh || left < 0 || right > vw)) fit();
 }
-function giveBack(i, where) { // 'home': by its number; 'before' / 'after': next to the page the notebook is open at
+function giveBack(i, where) {
   if (busy || flip || rip) return;
   mark();
 
@@ -303,9 +303,9 @@ function giveBack(i, where) { // 'home': by its number; 'before' / 'after': next
   S.order = [...S.order.slice(0, k), i, ...S.order.slice(k)];
   S.sheets = S.sheets.filter(s => s.i !== i);
 
-  // Keep the page that was open as the main page.
-  // In English, a page inserted before it appears on the left.
-  S.cur = current >= 0 && where !== 'home' ? current : i;
+  // "Before": current page stays anchored.
+  // "After": inserted page becomes the new anchor.
+  S.cur = where === 'after' || where === 'home' ? i : current;
 
   sel = null;
   changed();
