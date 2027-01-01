@@ -160,30 +160,30 @@ function draw() {
 }
 
 /* ---------- page pictures: only what is near, sharper when zoomed in ---------- */
-let feeding = false;
+let feeding = false, job = null, clock = null;      // clock: how long a page took, shown at #timing
 function onScreen(o, i) { const p = size(i), r = Math.hypot(p.w, p.h) / 2 * view.z, a = o.x * view.z + view.x, b = o.y * view.z + view.y; return a > -r && a < vw + r && b > -r && b < vh + r; }
 function wants() {
   const w = {}, lv = i => [500, 1000, 1700, 2500].find(l => l >= Math.max(size(i).w, size(i).h * .7) * view.z * dpr * .9) || 2500;
-  const near = [S.cur, step(S.cur, 1), step(S.cur, -1), flip?.i ?? -1, flip?.under ?? -1];
-  near.forEach((i, k) => { if (i >= 0) w[i] = Math.max(w[i] || 0, k === 0 && onScreen(bookPose(i), i) ? lv(i) : 500); });
+  const near = [S.cur, step(S.cur, 1), step(S.cur, -1), flip?.i ?? -1, flip?.under ?? -1], open = S.cur >= 0 && onScreen(bookPose(S.cur), S.cur);
+  near.forEach((i, k) => { if (i >= 0) w[i] = Math.max(w[i] || 0, open ? Math.min(lv(i), k ? 1000 : 9999) : 500); });
   for (const s of S.sheets) w[s.i] = onScreen(s, s.i) ? lv(s.i) : 500;
   return w;
 }
 async function feed() {
-  if (feeding || pinch) return; const w = wants();
+  if (pinch) return; const w = wants(); if (feeding) { if (job && !(job.i in w)) job.cancel?.(); return; }
   for (const i in bits) if (!(i in w)) { if (bits[i].cv) bits[i].cv.width = 0; delete bits[i]; }
   for (const i in w) { const b = bits[i]; if (b?.cv && b.lv > 1000 && w[i] === 500) { // off screen: keep a small copy
     const q = document.createElement('canvas'); q.width = b.cv.width * 500 / b.lv; q.height = b.cv.height * 500 / b.lv; q.getContext('2d').drawImage(b.cv, 0, 0, q.width, q.height); b.cv.width = 0; bits[i] = { cv: q, lv: 500 }; } }
-  const todo = Object.keys(w).map(Number).filter(i => !bits[i]?.bad && (bits[i]?.lv || 0) < w[i]).sort((a, b) => !!bits[a]?.cv - !!bits[b]?.cv || (b === S.cur) - (a === S.cur));
+  const rank = i => i === S.cur ? 0 : i === step(S.cur, 1) ? 1 : 2, todo = Object.keys(w).map(Number).filter(i => !bits[i]?.bad && (bits[i]?.lv || 0) < w[i]).sort((a, b) => !!bits[a]?.cv - !!bits[b]?.cv || rank(a) - rank(b));
   if (!todo.length) return;
-  feeding = true; const i = todo[0], g = gen, lv = w[i];
+  feeding = true; const i = todo[0], g = gen, lv = w[i]; job = { i };
   try {
     const p = sizes[i] || await src.size(i); if (g !== gen) return; sizes[i] = p;
     const q = document.createElement('canvas'), k = Math.min(lv / p.w, 3600 / p.h); q.width = Math.round(p.w * k); q.height = Math.round(p.h * k);
-    const c = q.getContext('2d'); if (src.paint) { c.scale(k, k); src.paint(i, c); } else await src.render(i, c, q.width);
+    const c = q.getContext('2d'); if (src.paint) { c.scale(k, k); src.paint(i, c); } else await src.render(i, c, q.width, f => { job.cancel = f; });
     if (g === gen) { if (bits[i]?.cv) bits[i].cv.width = 0; bits[i] = { cv: q, lv }; }
-  } catch (e) { console.warn(e); if (g === gen) { bits[i] = { ...bits[i], bad: true }; toast(`לא הצלחתי להציג את עמוד ${i + 1}`); } }
-  finally { feeding = false; dirty(); }
+  } catch (e) { if (e?.name === 'RenderingCancelledException') return; console.warn(e); if (g === gen) { bits[i] = { ...bits[i], bad: true }; toast(`לא הצלחתי להציג את עמוד ${i + 1}`); } }
+  finally { feeding = false; job = null; if (clock && bits[S.cur]?.cv) { if (location.hash === '#timing') toast(`${clock.what} ${Math.round(performance.now() - clock.t)} ms`); clock = null; } dirty(); }
 }
 
 /* ---------- view ---------- */
@@ -215,7 +215,7 @@ async function turn(d) {
 async function endFlip(d, go) {
   busy = true; const f = flip, a = f.t, b = (d > 0) === go ? 1 : 0;
   await tween(120 + 330 * Math.abs(b - a), t => { f.t = lerp(a, b, t); });
-  if (flip === f) { flip = null; if (go) S.cur = d > 0 ? f.under : f.i; } busy = false; changed();
+  if (flip === f) { flip = null; if (go) { S.cur = d > 0 ? f.under : f.i; clock = bits[S.cur]?.cv ? null : { t: performance.now(), what: 'page' }; if (!clock && location.hash === '#timing') toast('page 0 ms'); } } busy = false; changed();
 }
 function pull(pose) {                             // the page leaves the notebook and becomes a sheet
   const i = rip.i; mark(); const nx = step(i, 1), pv = step(i, -1);
@@ -234,8 +234,9 @@ async function tearNow() {
   busy = false; changed(); const left = (to.x - p.w / 2) * view.z + view.x, right = (to.x + p.w / 2) * view.z + view.x;
   if (tool === 'hand' && ((to.y + p.h / 2) * view.z + view.y > vh || left < 0 || right > vw)) fit();
 }
-function giveBack(i, after) {                     // next to the page the notebook is open at, not at its old number
-  if (busy || flip || rip) return; mark(); const k = S.cur < 0 ? 0 : S.order.indexOf(S.cur) + after;
+function giveBack(i, where) {                     // 'home': by its number; 'before' / 'after': next to the page the notebook is open at
+  if (busy || flip || rip) return; mark(); let k = 0;
+  if (where === 'home') k = S.order.indexOf(Math.max(-1, ...S.order.filter(v => v < i))) + 1; else if (S.cur >= 0) k = S.order.indexOf(S.cur) + (where === 'after');
   S.order = [...S.order.slice(0, k), i, ...S.order.slice(k)]; S.sheets = S.sheets.filter(s => s.i !== i); S.cur = i; sel = null; changed();
 }
 async function quarter(i) {
@@ -366,7 +367,7 @@ function pdfSource(doc) {
   const page = i => doc.getPage(i + 1);
   return { n: doc.numPages, close: () => doc.destroy(),
     size: async i => { const v = (await page(i)).getViewport({ scale: 1 }), k = Math.min(25.4 / 72, 420 / Math.max(v.width, v.height)); return { w: Math.max(40, v.width * k), h: Math.max(40, v.height * k) }; },
-    render: async (i, c, w) => { const p = await page(i), v = p.getViewport({ scale: 1 }); c.fillStyle = '#fff'; c.fillRect(0, 0, c.canvas.width, c.canvas.height); await p.render({ canvasContext: c, viewport: p.getViewport({ scale: w / v.width }) }).promise; p.cleanup(); } };
+    render: async (i, c, w, onStart) => { const p = await page(i), v = p.getViewport({ scale: 1 }); c.fillStyle = '#fff'; c.fillRect(0, 0, c.canvas.width, c.canvas.height); const t = p.render({ canvasContext: c, viewport: p.getViewport({ scale: w / v.width }) }); onStart?.(() => t.cancel()); try { await t.promise; } finally { p.cleanup(); } } };
 }
 async function side(doc) {                         // Hebrew and Arabic notebooks open from the right
   const pref = await doc.getViewerPreferences().catch(() => null); if (pref?.Direction === 'R2L') return -1;
@@ -374,15 +375,22 @@ async function side(doc) {                         // Hebrew and Arabic notebook
   const r = (t.match(/[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/g) || []).length, l = (t.match(/[A-Za-z\u00c0-\u052f]/g) || []).length;
   return r + l < 20 || r > l * .4 ? -1 : 1;
 }
+async function reading(blob) {                    // a thick book is read from the device piece by piece, not loaded whole
+  const big = 4e6; if (blob.size < big || !pdfjsLib.PDFDataRangeTransport) return { data: await blob.arrayBuffer() };
+  const range = new pdfjsLib.PDFDataRangeTransport(blob.size, null);
+  range.requestDataRange = (a, b) => blob.slice(a, b).arrayBuffer().then(q => range.onDataRange(a, new Uint8Array(q))).catch(e => { console.warn(e); toast('הקובץ כבר לא זמין. כדאי לפתוח אותו שוב'); });
+  return { range, rangeChunkSize: 32768, disableAutoFetch: true, disableStream: true };
+}
 async function load(blob, name, state) {
+  const t0 = performance.now();
   if (!window.pdfjsLib) { toast('הקורא של קובצי PDF לא נטען. כדאי לרענן את הדף'); return false; }
   toast('פותח את הקובץ…'); let doc;
   try {
     pdfjsLib.GlobalWorkerOptions.workerSrc = document.querySelector('script[src*="pdf.min"]')?.src.replace('pdf.min', 'pdf.worker.min') || 'pdf.worker.min.js';
-    doc = await pdfjsLib.getDocument({ data: await blob.arrayBuffer(), isEvalSupported: false }).promise;
+    doc = await pdfjsLib.getDocument({ ...await reading(blob), isEvalSupported: false }).promise;
     const s = pdfSource(doc), sz = []; if (state) state = clean(state, s.n); sz[0] = await s.size(0); for (const q of state?.sheets || []) sz[q.i] = await s.size(q.i); if (state?.cur > 0) sz[state.cur] = await s.size(state.cur);
     const spine = state ? state.spine : await side(doc).catch(() => -1);
-    use(s, sz, state || { cur: 0, spine, sheets: [], ink: {}, tore: false }, blob, name); $('toast').hidden = true; return true;
+    use(s, sz, state || { cur: 0, spine, sheets: [], ink: {}, tore: false }, blob, name); $('toast').hidden = true; clock = { t: t0, what: 'open' }; return true;
   } catch (e) { console.warn(e); doc?.destroy(); toast(e?.name === 'PasswordException' ? 'הקובץ מוגן בסיסמה, ואת זה עוד אי אפשר לפתוח כאן' : 'לא הצלחתי לפתוח את הקובץ. האם זה PDF?'); return false; }
 }
 const range = n => Array.from({ length: n }, (_, i) => i);
@@ -418,21 +426,21 @@ async function choose(f) {
   if (!f) return; let d; try { d = await unpack(f); } catch (e) { console.warn(e); toast('הקובץ השמור פגום, ואי אפשר לפתוח אותו'); return; }
   if ((file || past.length) && (S.sheets.length || Object.values(S.ink).some(a => a.length)) && !await ask('לפתוח קובץ אחר?', 'הדפים שתלשת והציורים על הקובץ הנוכחי יימחקו.', 'לפתוח')) return;
   if (!d) return load(f, f.name.replace(/\.pdf$/i, ''));
-  d.pdf ? load(d.pdf, d.name, d.S) : use(SAMPLE, await sampleSizes(), d.S, null, '');
+  return d.pdf ? load(d.pdf, d.name, d.S) : use(SAMPLE, await sampleSizes(), d.S, null, '');
 }
 
 /* ---------- memory of this browser only ---------- */
 const store = async (mode, fn) => { const db = await new Promise((y, n) => { const r = indexedDB.open('pdf-tear', 1); r.onupgradeneeded = () => r.result.createObjectStore('desk'); r.onsuccess = () => y(r.result); r.onerror = () => n(r.error); });
   try { return await new Promise((y, n) => { const t = db.transaction('desk', mode), q = fn(t.objectStore('desk')); t.oncomplete = () => y(q.result); t.onerror = t.onabort = () => n(t.error); }); } finally { db.close(); } };
-let saveT, savedFile, ready = false;
+let saveT, savedFile, ready = false, warned = false;
 const flush = async () => { clearTimeout(saveT); saveT = 0; if (!ready) return; try { const f = file, st = { name: fileName, S: JSON.parse(JSON.stringify({ ...S, sheets: S.sheets.map(({ lift, ...s }) => s) })), pdf: !!f };
-  if (savedFile !== f) { await store('readwrite', o => f ? o.put(f, 'file') : o.delete('file')); savedFile = f; } await store('readwrite', o => o.put(st, 'state')); } catch (e) { console.warn('not saved', e); } };
+  if (savedFile !== f) { await store('readwrite', o => f ? o.put(f, 'file') : o.delete('file')); savedFile = f; } await store('readwrite', o => o.put(st, 'state')); } catch (e) { console.warn('not saved', e); if (!warned) { warned = true; toast('אין מקום לשמור בדפדפן. כדי לא לאבד את הציורים, שמרו את השולחן לקובץ מהתפריט'); } } };
 function save() { if (ready) { clearTimeout(saveT); saveT = setTimeout(flush, 400); } }
 document.addEventListener('visibilitychange', () => { if (document.hidden && saveT) flush(); });
 
 /* ---------- buttons ---------- */
 function ui() {
-  const n = S.cur; const k = S.order.indexOf(n), plain = S.order.length === src.n && S.order.every((v, q) => v === q);
+  const n = S.cur; const k = S.order.indexOf(n), plain = S.order.every((v, q) => !q || v > S.order[q - 1]);   // pages moved around: also say where this one stands
   $('where').textContent = n < 0 ? 'המחברת ריקה' : plain ? `עמוד ${n + 1} מתוך ${src.n}` : `עמוד ${n + 1} · דף ${k + 1} מתוך ${S.order.length}`;
   // the arrows follow the paper: with the binding on the right, the next page is on the left
   const L = S.spine < 0 ? 1 : -1; $('next').disabled = step(n, -L) < 0; $('prev').disabled = step(n, L) < 0;
@@ -449,7 +457,7 @@ const pick = t => { tool = t; sel = null; ui(); dirty(); };
 for (const t of ['hand', 'pen', 'marker', 'erase']) $('t-' + t).onclick = () => pick(t);
 $('ink').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.c) col[tool] = +b.dataset.c; else wid[tool] = +b.dataset.w; ui(); };
 $('next').onclick = () => turn(S.spine > 0 ? 1 : -1); $('prev').onclick = () => turn(S.spine > 0 ? -1 : 1);
-$('tear').onclick = tearNow; $('undo').onclick = undo; $('fit').onclick = () => fit(); $('back').onclick = e => { const b = e.target.closest('button'); if (sel === null || !b) return; b.id === 'turn' ? quarter(sel) : giveBack(sel, b.id === 'after' ? 1 : 0); };
+$('tear').onclick = tearNow; $('undo').onclick = undo; $('fit').onclick = () => fit(); $('back').onclick = e => { const b = e.target.closest('button'); if (sel === null || !b) return; b.id === 'turn' ? quarter(sel) : giveBack(sel, b.id); };
 $('open').onclick = () => { $('file').accept = 'application/pdf,.pdf'; $('file').click(); }; $('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; choose(f); };
 $('more').onclick = () => { $('menu').hidden = !$('menu').hidden; $('more').ariaExpanded = String(!$('menu').hidden); $('mClose').hidden = !file; };
 const item = (id, fn) => { const b = $(id); if (b) b.onclick = () => { $('menu').hidden = true; $('more').ariaExpanded = 'false'; if (!busy) fn(); }; };
