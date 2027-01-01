@@ -420,9 +420,49 @@ async function unpack(f) {                        // null: not a saved desk
   const m = MAGIC.exec(await f.slice(0, 24).text()); if (!m) return null;
   const a = m[0].length, b = a + +m[1], d = JSON.parse(await f.slice(a, b).text()); return { name: String(d.name || ''), S: d.S, pdf: f.size > b ? f.slice(b, f.size, 'application/pdf') : null };
 }
-function saveFile() {
-  const a = document.createElement('a'), u = URL.createObjectURL(pack()); a.href = u; a.download = (fileName || 'מחברת לדוגמה').replace(/[\\/:*?"<>|]/g, ' ') + '.tear';
-  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); toast('השולחן נשמר לקובץ. פותחים אותו מהתפריט: לטעון שולחן מקובץ');
+
+async function saveFile() {
+  const filename = (fileName || 'PDF Tear')
+    .replace(/[\\/:*?"<>|]/g, ' ') + '.tear';
+
+  const blob = pack();
+
+  // Native Android: use the system Save As dialog.
+  if (window.Capacitor?.isNativePlatform?.()) {
+    try {
+      const reader = new FileReader();
+      const data = await new Promise((resolve, reject) => {
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+
+      const result = await window.Capacitor.Plugins.SaveFile.save({
+        filename,
+        data
+      });
+
+      if (!result.cancelled) {
+        toast('Session saved successfully.');
+      }
+    } catch (e) {
+      console.error('Save failed:', e);
+      toast('Could not save the session.');
+    }
+    return;
+  }
+
+  // Regular browser fallback.
+  const u = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = u;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+
+  setTimeout(() => URL.revokeObjectURL(u), 60000);
+  toast('Session saved. Load it from the menu.');
 }
 async function choose(f) {
   if (!f) return; let d; try { d = await unpack(f); } catch (e) { console.warn(e); toast('הקובץ השמור פגום, ואי אפשר לפתוח אותו'); return; }
