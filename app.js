@@ -93,6 +93,7 @@ async function tearPage(target, cursorPos) {
     s.lift = 1 - t;
   });
   busy = false; changed();
+  focus(s, target);
 }
 function tearLeft() {
   if (S.cur < 0) return;
@@ -184,19 +185,20 @@ function makeSpinner(input, min, maxFn, onChange) {
     if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
   });
 
-  let wheelAccum = 0, wheelTimer = null;
+  let pendingVal = null, wheelTimer = null;
   input.addEventListener('wheel', e => {
     if (input.disabled) return;
     e.preventDefault();
     if (!input.readOnly) return;                     // editing → ignore wheel
-    wheelAccum += e.deltaY > 0 ? -1 : 1;
+    const dir = e.deltaY > 0 ? 1 : -1;               // down = forward (increment)
+    if (pendingVal === null) pendingVal = parseInt(input.value, 10) || min;
+    pendingVal = clamp(pendingVal + dir, min, getMax());
+    input.value = pendingVal;                        // visible immediately, per notch
     clearTimeout(wheelTimer);
     wheelTimer = setTimeout(() => {
-      if (wheelAccum !== 0) {
-        const cur = parseInt(input.value, 10) || min;
-        const next = clamp(cur + wheelAccum, min, getMax());
-        if (next !== cur) { input.value = next; onChange(next); }
-        wheelAccum = 0;
+      if (pendingVal !== null) {
+        const v = pendingVal; pendingVal = null;
+        onChange(v);
       }
     }, 200);
   }, { passive: false });
@@ -673,14 +675,8 @@ function tapped(t) {
 }
 stage.addEventListener('wheel', e => {
   e.preventDefault();
-  if (e.ctrlKey || e.metaKey) {
-    const p = at(e);
-    zoomAt(p.x, p.y, view.z * Math.exp(-clamp(e.deltaY * (e.deltaMode ? 30 : 1), -120, 120) * .01));
-    return;
-  }
-  if (Math.abs(e.deltaY) < 0.5) return;
-  if (e.deltaY > 0) queueLeaf(fwd());
-  else queueLeaf(bwd());
+  const p = at(e);
+  zoomAt(p.x, p.y, view.z * Math.exp(-clamp(e.deltaY * (e.deltaMode ? 30 : 1), -120, 120) * (e.ctrlKey ? .01 : .0025)));
 }, { passive: false });
 stage.addEventListener('contextmenu', e => e.preventDefault());
 
@@ -915,8 +911,8 @@ addEventListener('keydown', e => {
     case 'ArrowDown':  e.preventDefault(); tearRight(); break;
     case 'Home':       e.preventDefault(); if (S.order.length) jumpToPage(S.order[0]); break;
     case 'End':        e.preventDefault(); if (S.order.length) jumpToPage(S.order[S.order.length - 1]); break;
-    case 'PageDown':   e.preventDefault(); queueLeaf(fwd()); break;
-    case 'PageUp':     e.preventDefault(); queueLeaf(bwd()); break;
+    case 'PageUp':     e.preventDefault(); queueLeaf(fwd()); break;
+    case 'PageDown':   e.preventDefault(); queueLeaf(bwd()); break;
     case '+': case '=': zoomAt(vw / 2, vh / 2, view.z * 1.25); break;
     case '-':           zoomAt(vw / 2, vh / 2, view.z / 1.25); break;
   }
