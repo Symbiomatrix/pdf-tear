@@ -5,6 +5,9 @@ Open a PDF as a spiral notebook, tear pages out, lay them on a desk and draw on 
 - Swipe a page sideways to flip, pull it down to tear it out.
 - Drag torn sheets around, side by side or overlapping.
 - Pen, marker and eraser. Drawings stay on their sheet when it moves.
+- Two fingers turning on a torn sheet rotate it.
+- Put a sheet back before or after the page the notebook is open at.
+- Everything is kept in the browser, and the menu saves the desk to a `.tear` file (the PDF and the drawings) and loads it back.
 - Two fingers zoom and move the desk, a double tap zooms to a page.
 - Hebrew and Arabic notebooks are bound on the right, others on the left. The menu switches sides.
 

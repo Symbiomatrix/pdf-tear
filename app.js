@@ -9,7 +9,8 @@ const SIZES = { pen: [.7, 1.4, 2.8], marker: [4, 7, 12] };
 /* ---------- state ---------- */
 // spine: -1 = binding on the right (Hebrew), 1 = on the left. sheets: torn pages, last one on top.
 // A sheet's x,y is the centre of the page content on the desk; ink is kept in page coordinates.
-let S = { cur: 0, spine: -1, sheets: [], ink: {}, tore: false };
+// order = pages still in the notebook, front to back; a page that was put back can stand anywhere.
+let S = { cur: 0, spine: -1, order: [], sheets: [], ink: {}, tore: false };
 let src = SAMPLE, file = null, fileName = '', gen = 0;
 let sizes = [], bits = {}, past = [], sel = null;
 let view = { x: 0, y: 0, z: 1 }, vw = 0, vh = 0, dpr = 1;
@@ -17,8 +18,7 @@ let tool = 'hand', col = { pen: 1, marker: 0 }, wid = { pen: 1, marker: 1 };
 let flip = null, rip = null, busy = false, live = null;   // page being turned, page being torn, stroke being drawn
 
 const size = i => sizes[i] || sizes.find(Boolean) || { w: 210, h: 297 };
-const isTorn = i => S.sheets.some(s => s.i === i);
-const step = (i, d) => { for (i += d; i >= 0 && i < src.n; i += d) if (!isTorn(i)) return i; return -1; };
+const step = (i, d) => S.order[S.order.indexOf(i) + d] ?? -1;
 const bookPose = i => { const p = size(i); return { x: S.spine * (M + p.w / 2), y: p.h / 2, r: 0 }; };
 const rot = (x, y, r) => [x * Math.cos(r) - y * Math.sin(r), x * Math.sin(r) + y * Math.cos(r)];
 const snap = () => ({ ...S, sheets: S.sheets.map(s => ({ ...s })), ink: { ...S.ink } });
@@ -126,7 +126,7 @@ function book(c) {
   c.fillStyle = '#a3241b'; bx(-2, -3, W + 5, p.h + 6); c.fillStyle = '#c92f24'; bx(-2, -3, W + 4, p.h + 5);
   if (cur < 0 && !flip) { c.fillStyle = '#fff'; c.font = "700 11px 'Playpen Sans Hebrew',Assistant,Arial,sans-serif"; c.textAlign = 'center'; c.direction = 'rtl'; c.fillText('כל הדפים על השולחן', s * W / 2, p.h / 2); }
   const under = flip ? flip.under : rip ? step(cur, 1) : cur;
-  let left = 0; for (let k = Math.max(0, under); under >= 0 && k < src.n && left < 5; k++) if (!isTorn(k)) left++;
+  const left = under < 0 ? 0 : Math.min(5, S.order.length - S.order.indexOf(under));
   c.fillStyle = '#e4ddcf'; for (let k = left - 1; k > 0; k--) { c.fillStyle = k % 2 ? '#fff' : '#ddd5c5'; bx(0, 0, W + k * .4, p.h + k * .4); }
   const flat = i => { c.save(); put(c, bookPose(i), i); paper(c, i, s, false); c.restore(); };
   if (under >= 0) flat(under);
@@ -153,7 +153,7 @@ function draw() {
   const o = !drag && !pinch && tool === 'hand' && S.sheets.find(s => s.i === sel), b = $('back'); b.hidden = !o;
   if (o) {
     ctx.save(); put(ctx, o, o.i); ctx.strokeStyle = '#1f1b16'; ctx.lineWidth = 2 / z; ctx.stroke(edge(o.i, o.s).sheet); ctx.restore();
-    const w = b.offsetWidth || 120, yy = (o.y + size(o.i).h / 2) * z + y + 6;
+    const w = b.offsetWidth || 120, yy = (o.y + tallOf(o, o.i) / 2) * z + y + 6;
     b.style.transform = `translate(${clamp(o.x * z + x - w / 2, 8, Math.max(8, vw - w - 8))}px,${clamp(yy, 8, Math.max(8, vh - 52))}px)`;
   }
   feed();
@@ -203,7 +203,7 @@ function bounds() {
   return b;
 }
 const fit = ms => goTo(...bounds(), ms, 14, $('hint').hidden ? 0 : 44);   // keep the hint off the notebook
-const focus = (o, i) => { const p = size(i); return goTo(o.x - p.w / 2 - M, o.y - p.h / 2, o.x + p.w / 2 + M, o.y + p.h / 2, 350, 6); };
+const focus = (o, i) => { const w = wideOf(o, i) / 2 + M / 2, h = tallOf(o, i) / 2; return goTo(o.x - w, o.y - h, o.x + w, o.y + h, 350, 6); };
 const zoomAt = (px, py, z) => { z = clamp(z, .15, 8); const k = z / view.z; view = { z, x: px - (px - view.x) * k, y: py - (py - view.y) * k }; dirty(); };
 
 /* ---------- actions ---------- */
@@ -220,7 +220,7 @@ async function endFlip(d, go) {
 function pull(pose) {                             // the page leaves the notebook and becomes a sheet
   const i = rip.i; mark(); const nx = step(i, 1), pv = step(i, -1);
   const s = { i, s: S.spine, x: pose.x, y: pose.y, r: pose.r, lift: 1 };
-  S.sheets.push(s); S.cur = nx >= 0 ? nx : pv; S.tore = true; rip = null; sel = i; buzz(25); return s;
+  S.sheets.push(s); S.order = S.order.filter(k => k !== i); S.cur = nx >= 0 ? nx : pv; S.tore = true; rip = null; sel = i; buzz(25); return s;
 }
 async function tearNow() {
   if (busy || flip || rip || S.cur < 0) return; busy = true; const g = gen;
@@ -234,8 +234,15 @@ async function tearNow() {
   busy = false; changed(); const left = (to.x - p.w / 2) * view.z + view.x, right = (to.x + p.w / 2) * view.z + view.x;
   if (tool === 'hand' && ((to.y + p.h / 2) * view.z + view.y > vh || left < 0 || right > vw)) fit();
 }
-function giveBack(i) { mark(); S.sheets = S.sheets.filter(s => s.i !== i); S.cur = i; sel = null; changed(); }
-function undo() { if (busy || drag || !past.length) return; S = past.pop(); sel = null; changed(); }
+function giveBack(i, after) {                     // next to the page the notebook is open at, not at its old number
+  if (busy || flip || rip) return; mark(); const k = S.cur < 0 ? 0 : S.order.indexOf(S.cur) + after;
+  S.order = [...S.order.slice(0, k), i, ...S.order.slice(k)]; S.sheets = S.sheets.filter(s => s.i !== i); S.cur = i; sel = null; changed();
+}
+async function quarter(i) {
+  const s = S.sheets.find(q => q.i === i); if (!s || busy) return; mark(); busy = true; const a = s.r, b = (Math.round(a / (Math.PI / 2)) + 1) * Math.PI / 2;
+  await tween(260, t => { s.r = lerp(a, b, t); }); busy = false; changed();
+}
+function undo() { if (busy || drag || pinch || !past.length) return; S = past.pop(); sel = null; changed(); }
 
 /* ---------- touch and mouse: every gesture on the desk goes through here ---------- */
 const pts = new Map(); let drag = null, pinch = null, tap = null, spent = false;
@@ -247,7 +254,9 @@ function hit(w) {
   for (let k = S.sheets.length - 1; k >= 0; k--) { const o = S.sheets[k], q = inside(o, o.i, o.s); if (q) return { i: o.i, o, q }; }
   if (S.cur >= 0) { const o = bookPose(S.cur), q = inside(o, S.cur, S.spine); if (q) return { i: S.cur, o, q, book: true }; }
 }
-const big = i => (size(i).w + M) * view.z > vw * 1.08;   // zoomed in: one finger moves the view, not the paper
+const wideOf = (o, i) => { const p = size(i); return (p.w + M) * Math.abs(Math.cos(o.r)) + p.h * Math.abs(Math.sin(o.r)); };
+const tallOf = (o, i) => { const p = size(i); return p.h * Math.abs(Math.cos(o.r)) + (p.w + M) * Math.abs(Math.sin(o.r)); };
+const big = h => wideOf(h.o, h.i) * view.z > vw * 1.08;   // zoomed in: one finger moves the view, not the paper
 function letGo() {                                // stop the current one-finger gesture safely
   const d = drag; drag = null; live = null; if (!d) return;
   if (d.kind === 'flip' && flip) endFlip(d.d, false);
@@ -255,13 +264,39 @@ function letGo() {                                // stop the current one-finger
   if (d.kind === 'sheet') { d.s.lift = 0; changed(); }
   if (d.kind === 'erase') changed();
 }
+// Two fingers: apart or together zooms the desk, around each other turns the torn sheet under them.
+// Whichever the fingers do first wins for the whole gesture, so the two never mix.
+const pair = () => { const [a, b] = pts.values(); return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1, a: Math.atan2(b.y - a.y, b.x - a.x) }; };
+function startPair() {
+  const q = pair(), m = hit(world(q)), on = m && !m.book && [...pts.values()].some(p => hit(world(p))?.i === m.i);
+  pinch = { q, d: q.d, z: view.z, w: world(q), i: on ? m.i : -1, kind: on ? '' : 'zoom' };
+}
+function movePair() {
+  const q = pair(), k = pinch;
+  if (!k.kind) {
+    const around = Math.abs(Math.atan2(Math.sin(q.a - k.q.a), Math.cos(q.a - k.q.a))) * Math.min(q.d, k.q.d), apart = Math.abs(q.d - k.q.d), slid = Math.hypot(q.x - k.q.x, q.y - k.q.y);
+    if (Math.max(around, apart, slid) < 14) return;
+    k.kind = around > apart && around > slid * .6 && !busy ? 'turn' : 'zoom';
+    if (k.kind === 'turn') { mark(); const s = k.s = S.sheets.find(o => o.i === k.i); S.sheets = S.sheets.filter(o => o !== s).concat(s); Object.assign(k, { w: world(q), a: q.a, r: s.r, x: s.x, y: s.y, sum: 0 }); s.lift = 1; sel = null; ui(); return; }
+  }
+  if (k.kind === 'turn') {
+    const s = k.s, w = world(q); k.sum += Math.atan2(Math.sin(q.a - k.a), Math.cos(q.a - k.a)); k.a = q.a;
+    const [x, y] = rot(k.x - k.w.x, k.y - k.w.y, k.sum); s.x = w.x + x; s.y = w.y + y; s.r = k.r + k.sum; return;
+  }
+  const z = clamp(k.z * q.d / k.d, .15, 8); view = { z, x: q.x - k.w.x * z, y: q.y - k.w.y * z };
+}
+function endPair() {
+  const k = pinch; pinch = null; if (k?.kind !== 'turn') return; const s = k.s, a = s.r, b = Math.round(a / (Math.PI / 2)) * Math.PI / 2;
+  s.lift = 0; sel = tool === 'hand' ? k.i : null; changed();
+  if (Math.abs(a - b) < .07 && a !== b) { busy = true; tween(120, t => { s.r = lerp(a, b, t); }).then(() => { busy = false; changed(); }); }   // nearly straight: make it straight
+}
 stage.addEventListener('pointerdown', e => {
-  if (e.target.closest('button') || e.button > 0) return; $('menu').hidden = true; $('more').ariaExpanded = 'false';
+  if (e.target.closest('button, #back') || e.button > 0) return; $('menu').hidden = true; $('more').ariaExpanded = 'false';
   if (e.pointerType !== 'pen' && [...pts.values()].some(p => p.pen)) return;   // palm next to a stylus
   try { stage.setPointerCapture(e.pointerId); } catch {}
   const p = at(e); p.pen = e.pointerType === 'pen'; pts.set(e.pointerId, p);
-  if (pts.size === 2) { letGo(); tap = null; spent = true; const [a, b] = pts.values(); pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: view.z, w: world({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }) }; return; }
-  if (pts.size > 2 || spent) return;
+  if (pts.size === 2) { letGo(); tap = null; spent = true; startPair(); return; }
+  if (pts.size > 2 || spent || (pinch && pts.size > 1)) return;
   const w = world(p), h = hit(w); tap = { ...p, t: performance.now(), h }; drag = { id: e.pointerId, kind: 'wait', p0: p, last: p, h, w };
   if (tool === 'hand' || !h) return;
   if (tool === 'erase') { drag.kind = 'erase'; drag.was = snap(); rub(h.i, h.q); return; }
@@ -276,13 +311,12 @@ function rub(i, q) {
 }
 stage.addEventListener('pointermove', e => {
   const old = pts.get(e.pointerId); if (!old) return; const p = at(e); p.pen = old.pen; pts.set(e.pointerId, p);
-  if (pinch) { if (pts.size < 2) return; const [a, b] = pts.values(), z = clamp(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, .15, 8);
-    view = { z, x: (a.x + b.x) / 2 - pinch.w.x * z, y: (a.y + b.y) / 2 - pinch.w.y * z }; dirty(); return; }
+  if (pinch) { if (pts.size < 2) return; movePair(); dirty(); return; }
   const d = drag; if (!d || d.id !== e.pointerId) return;
   const dx = p.x - d.p0.x, dy = p.y - d.p0.y;
   if (d.kind === 'wait') {
     if (Math.hypot(dx, dy) < 8) return; tap = null; const h = d.h;
-    if (!h || big(h.i) || (h.book && busy)) d.kind = 'pan';
+    if (!h || big(h) || (h.book && busy)) d.kind = 'pan';
     else if (!h.book) { mark(); d.kind = 'sheet'; d.s = S.sheets.find(s => s.i === h.i); S.sheets = S.sheets.filter(s => s !== d.s).concat(d.s); d.g = [d.w.x - d.s.x, d.w.y - d.s.y]; d.s.lift = 1; sel = h.i; }
     else if (Math.abs(dy) > Math.abs(dx)) { d.kind = 'rip'; d.q = h.q; rip = { i: S.cur, p: 0, dir: Math.sign(dy) }; sel = null; }
     else { const way = Math.sign(dx) === -S.spine ? 1 : -1, to = step(S.cur, way); sel = null; // towards the spiral = next page
@@ -294,7 +328,7 @@ stage.addEventListener('pointermove', e => {
     const k = clamp((dy * rip.dir - 8) / clamp(size(rip.i).h * view.z * .4, 70, 150), 0, 1); if (Math.floor(k * 10) !== Math.floor(rip.p * 10)) buzz(6); rip.p = k;
     if (k >= 1) { d.s = pull(ripPose()); d.kind = 'sheet'; const s = d.s, w = world(p), c = size(s.i), a = { x: s.x, y: s.y, r: s.r }, r1 = a.r * .3; // the sheet catches up with the finger
       d.g = rot(d.q.x - c.w / 2, d.q.y - c.h / 2, r1); d.free = 0; ui();
-      tween(180, t => { d.free = t; s.r = lerp(a.r, r1, t); if (d.to) { s.x = lerp(a.x, d.to.x, t); s.y = lerp(a.y, d.to.y, t); } }); d.to = { x: w.x - d.g[0], y: w.y - d.g[1] }; }
+      tween(180, t => { d.free = t; if (pinch?.s === s) return; s.r = lerp(a.r, r1, t); if (d.to) { s.x = lerp(a.x, d.to.x, t); s.y = lerp(a.y, d.to.y, t); } }); d.to = { x: w.x - d.g[0], y: w.y - d.g[1] }; }
   } else if (d.kind === 'sheet') { const w = world(p); d.to = { x: w.x - d.g[0], y: w.y - d.g[1] }; if (d.free === undefined || d.free === 1) Object.assign(d.s, d.to); }
   if (d.kind === 'draw' || d.kind === 'erase') {
     const list = e.getCoalescedEvents?.(), h = d.h, o = h.book ? bookPose(h.i) : h.o;
@@ -307,8 +341,8 @@ stage.addEventListener('pointermove', e => {
 });
 function up(e) {
   if (!pts.delete(e.pointerId)) return;
-  if (!pts.size) { const was = spent; spent = false; pinch = null; if (was) { dirty(); return; } }
-  if (pts.size === 1) pinch = null;
+  if (pinch && pts.size < 2) endPair();
+  if (!pts.size) { const was = spent; spent = false; if (was) { dirty(); return; } }
   const d = drag; if (!d || d.id !== e.pointerId) return;
   if (e.type === 'pointercancel') { tap = null; letGo(); dirty(); return; }
   if (d.kind === 'draw') { if (live) { mark(); S.ink[live.i] = [...(S.ink[live.i] || []), live.s]; } live = null; drag = null; changed(); return; }
@@ -320,7 +354,7 @@ stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel',
 let lastTap = null;
 function tapped(t) {
   const h = t.h, l = lastTap; lastTap = { ...t }; sel = h && !h.book ? h.i : null;
-  if (l && t.t - l.t < 380 && Math.hypot(t.x - l.x, t.y - l.y) < 30) { lastTap = null; sel = null; h && !(size(h.i).w * view.z > vw * .8 || size(h.i).h * view.z > vh * .8) ? focus(h.o, h.i) : fit(); }
+  if (l && t.t - l.t < 380 && Math.hypot(t.x - l.x, t.y - l.y) < 30) { lastTap = null; sel = null; h && !(wideOf(h.o, h.i) * view.z > vw * .84 || tallOf(h.o, h.i) * view.z > vh * .8) ? focus(h.o, h.i) : fit(); }
   dirty();
 }
 stage.addEventListener('wheel', e => { e.preventDefault(); const p = at(e); zoomAt(p.x, p.y, view.z * Math.exp(-clamp(e.deltaY * (e.deltaMode ? 30 : 1), -120, 120) * (e.ctrlKey ? .01 : .0025))); }, { passive: false });
@@ -346,24 +380,45 @@ async function load(blob, name, state) {
   try {
     pdfjsLib.GlobalWorkerOptions.workerSrc = document.querySelector('script[src*="pdf.min"]')?.src.replace('pdf.min', 'pdf.worker.min') || 'pdf.worker.min.js';
     doc = await pdfjsLib.getDocument({ data: await blob.arrayBuffer(), isEvalSupported: false }).promise;
-    const s = pdfSource(doc), sz = []; sz[0] = await s.size(0); for (const q of state?.sheets || []) sz[q.i] = await s.size(q.i); if (state?.cur > 0) sz[state.cur] = await s.size(state.cur);
+    const s = pdfSource(doc), sz = []; if (state) state = clean(state, s.n); sz[0] = await s.size(0); for (const q of state?.sheets || []) sz[q.i] = await s.size(q.i); if (state?.cur > 0) sz[state.cur] = await s.size(state.cur);
     const spine = state ? state.spine : await side(doc).catch(() => -1);
     use(s, sz, state || { cur: 0, spine, sheets: [], ink: {}, tore: false }, blob, name); $('toast').hidden = true; return true;
   } catch (e) { console.warn(e); doc?.destroy(); toast(e?.name === 'PasswordException' ? 'הקובץ מוגן בסיסמה, ואת זה עוד אי אפשר לפתוח כאן' : 'לא הצלחתי לפתוח את הקובץ. האם זה PDF?'); return false; }
 }
+const range = n => Array.from({ length: n }, (_, i) => i);
+function clean(q, n) {                            // also brings states saved before pages could change places up to date
+  const num = v => typeof v === 'number' && isFinite(v) && Math.abs(v) < 1e5, page = i => Number.isInteger(i) && i >= 0 && i < n, seen = new Set(), ink = {};
+  const sheets = (Array.isArray(q?.sheets) ? q.sheets : []).filter(s => s && page(s.i) && num(s.x) && num(s.y) && num(s.r) && !seen.has(s.i) && seen.add(s.i)).map(s => ({ i: s.i, s: s.s > 0 ? 1 : -1, x: s.x, y: s.y, r: s.r }));
+  for (const i in q?.ink || {}) if (page(+i) && Array.isArray(q.ink[i])) ink[i] = q.ink[i].filter(s => s && /^#[0-9a-f]{6}$/i.test(s.c) && num(s.w) && s.w > 0 && Array.isArray(s.p) && s.p.length > 1 && s.p.length % 2 === 0 && s.p.every(num)).map(s => ({ c: s.c, w: s.w, m: s.m ? 1 : 0, p: s.p }));
+  const order = []; for (const i of Array.isArray(q?.order) ? q.order : []) if (page(i) && !seen.has(i)) { seen.add(i); order.push(i); }
+  for (const i of range(n)) if (!seen.has(i)) order.push(i);
+  return { cur: order.includes(q?.cur) ? q.cur : order[0] ?? -1, spine: q?.spine > 0 ? 1 : -1, order, sheets, ink, tore: !!q?.tore };
+}
 function use(s, sz, state, blob, name) {
   src.close?.(); gen++; for (const i in bits) if (bits[i].cv) bits[i].cv.width = 0;
-  src = s; sizes = sz; bits = {}; past = []; sel = flip = rip = live = drag = null; busy = false; S = state; file = blob; fileName = name;
+  src = s; sizes = sz; bits = {}; past = []; sel = flip = rip = live = drag = null; busy = false; S = clean(state, s.n); file = blob; fileName = name;
   $('name').textContent = name || 'תולשים דפים'; tool = 'hand'; ui(); fit(0); changed();
 }
+const sampleSizes = () => Promise.all(range(SAMPLE.n).map(i => SAMPLE.size(i)));
 async function sample() {
-  const sz = await Promise.all(Array.from({ length: SAMPLE.n }, (_, i) => SAMPLE.size(i))), p = sz[0];
+  const sz = await sampleSizes(), p = sz[0];
   use(SAMPLE, sz, { cur: 0, spine: -1, tore: false, sheets: [{ i: 3, s: -1, ...(vw > vh ? { x: -M * 2 - p.w * 1.5 - 24, y: p.h / 2 + 4 } : { x: -M - p.w / 2 + 10, y: p.h * 1.5 + 14 }), r: .05 }], ink: { 3: [{ c: PENS[1], w: 2, m: 0, p: SAMPLE.route }] } }, null, '');
 }
+const MAGIC = /^PDFTEAR1 (\d{1,9})\n/;
+function pack() { const t = new Blob([JSON.stringify({ name: fileName, S: { ...S, sheets: S.sheets.map(({ lift, ...s }) => s) } })]); return new Blob([`PDFTEAR1 ${t.size}\n`, t, ...(file ? [file] : [])], { type: 'application/octet-stream' }); }
+async function unpack(f) {                        // null: not a saved desk
+  const m = MAGIC.exec(await f.slice(0, 24).text()); if (!m) return null;
+  const a = m[0].length, b = a + +m[1], d = JSON.parse(await f.slice(a, b).text()); return { name: String(d.name || ''), S: d.S, pdf: f.size > b ? f.slice(b, f.size, 'application/pdf') : null };
+}
+function saveFile() {
+  const a = document.createElement('a'), u = URL.createObjectURL(pack()); a.href = u; a.download = (fileName || 'מחברת לדוגמה').replace(/[\\/:*?"<>|]/g, ' ') + '.tear';
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); toast('השולחן נשמר לקובץ. פותחים אותו מהתפריט: לטעון שולחן מקובץ');
+}
 async function choose(f) {
-  if (!f) return;
-  if (file && (S.sheets.length || Object.values(S.ink).some(a => a.length)) && !await ask('לפתוח קובץ אחר?', 'הדפים שתלשת והציורים על הקובץ הנוכחי יימחקו.', 'לפתוח')) return;
-  load(f, f.name.replace(/\.pdf$/i, ''));
+  if (!f) return; let d; try { d = await unpack(f); } catch (e) { console.warn(e); toast('הקובץ השמור פגום, ואי אפשר לפתוח אותו'); return; }
+  if ((file || past.length) && (S.sheets.length || Object.values(S.ink).some(a => a.length)) && !await ask('לפתוח קובץ אחר?', 'הדפים שתלשת והציורים על הקובץ הנוכחי יימחקו.', 'לפתוח')) return;
+  if (!d) return load(f, f.name.replace(/\.pdf$/i, ''));
+  d.pdf ? load(d.pdf, d.name, d.S) : use(SAMPLE, await sampleSizes(), d.S, null, '');
 }
 
 /* ---------- memory of this browser only ---------- */
@@ -377,7 +432,8 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sav
 
 /* ---------- buttons ---------- */
 function ui() {
-  const n = S.cur; $('where').textContent = n < 0 ? 'המחברת ריקה' : `עמוד ${n + 1} מתוך ${src.n}`;
+  const n = S.cur; const k = S.order.indexOf(n), plain = S.order.length === src.n && S.order.every((v, q) => v === q);
+  $('where').textContent = n < 0 ? 'המחברת ריקה' : plain ? `עמוד ${n + 1} מתוך ${src.n}` : `עמוד ${n + 1} · דף ${k + 1} מתוך ${S.order.length}`;
   // the arrows follow the paper: with the binding on the right, the next page is on the left
   const L = S.spine < 0 ? 1 : -1; $('next').disabled = step(n, -L) < 0; $('prev').disabled = step(n, L) < 0;
   $('next').ariaLabel = L > 0 ? 'לעמוד הקודם' : 'לעמוד הבא'; $('prev').ariaLabel = L > 0 ? 'לעמוד הבא' : 'לעמוד הקודם';
@@ -393,12 +449,14 @@ const pick = t => { tool = t; sel = null; ui(); dirty(); };
 for (const t of ['hand', 'pen', 'marker', 'erase']) $('t-' + t).onclick = () => pick(t);
 $('ink').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.c) col[tool] = +b.dataset.c; else wid[tool] = +b.dataset.w; ui(); };
 $('next').onclick = () => turn(S.spine > 0 ? 1 : -1); $('prev').onclick = () => turn(S.spine > 0 ? -1 : 1);
-$('tear').onclick = tearNow; $('undo').onclick = undo; $('fit').onclick = () => fit(); $('back').onclick = () => sel !== null && giveBack(sel);
-$('open').onclick = () => $('file').click(); $('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; choose(f); };
+$('tear').onclick = tearNow; $('undo').onclick = undo; $('fit').onclick = () => fit(); $('back').onclick = e => { const b = e.target.closest('button'); if (sel === null || !b) return; b.id === 'turn' ? quarter(sel) : giveBack(sel, b.id === 'after' ? 1 : 0); };
+$('open').onclick = () => { $('file').accept = 'application/pdf,.pdf'; $('file').click(); }; $('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; choose(f); };
 $('more').onclick = () => { $('menu').hidden = !$('menu').hidden; $('more').ariaExpanded = String(!$('menu').hidden); $('mClose').hidden = !file; };
-const item = (id, fn) => $(id).onclick = () => { $('menu').hidden = true; $('more').ariaExpanded = 'false'; if (!busy) fn(); };
+const item = (id, fn) => { const b = $(id); if (b) b.onclick = () => { $('menu').hidden = true; $('more').ariaExpanded = 'false'; if (!busy) fn(); }; };
+item('mSave', saveFile);
+item('mLoad', () => { $('file').accept = ''; $('file').click(); });   // phones grey out unknown file types, so no filter here
 item('mSide', () => { mark(); S.spine *= -1; fit(); changed(); });
-item('mBack', () => { if (!S.sheets.length) return; mark(); S.cur = Math.min(...S.sheets.map(s => s.i), S.cur < 0 ? 1e9 : S.cur); S.sheets = []; sel = null; fit(); changed(); });
+item('mBack', () => { mark(); if (S.sheets.length) S.cur = Math.min(...S.sheets.map(s => s.i), S.cur < 0 ? 1e9 : S.cur); S.sheets = []; S.order = range(src.n); sel = null; fit(); changed(); });
 item('mInk', () => { mark(); S.ink = {}; changed(); });
 item('mClose', async () => { if (await ask('לסגור את הקובץ?', 'הקובץ, הדפים שתלשת והציורים יימחקו מהדפדפן הזה. הקובץ המקורי במכשיר לא ישתנה.', 'לסגור')) { await sample(); flush(); } });
 addEventListener('keydown', e => {
@@ -415,10 +473,10 @@ for (const n of ['dragover', 'drop']) addEventListener(n, e => { e.preventDefaul
   new MutationObserver(dirty).observe(document.documentElement, { attributes: true }); matchMedia('(prefers-color-scheme: dark)').addEventListener('change', dirty);
   let old = null, f = null; try { old = await store('readonly', o => o.get('state')); if (old?.pdf) f = await store('readonly', o => o.get('file')); } catch (e) { console.warn('no storage', e); }
   await sample();
-  if (f) { savedFile = f; await load(f, old.name, old.S); } else if (old && !old.pdf) use(SAMPLE, sizes, old.S, null, '');
+  if (f) { savedFile = f; if (await load(f, old.name, old.S) && (S.sheets.length || Object.values(S.ink).some(a => a.length))) toast('הכול נשאר כמו שהיה: הדפים והציורים נשמרים לבד בדפדפן הזה'); } else if (old && !old.pdf) use(SAMPLE, sizes, old.S, null, '');
   ready = true;
   const fonts = ["700 20px 'Playpen Sans Hebrew'", "400 20px 'Playpen Sans Hebrew'"];
   Promise.all(fonts.map(q => document.fonts.load(q, 'אבג'))).then(() => { if (src === SAMPLE) { gen++; bits = {}; } turning.key = ''; dirty(); }).catch(() => {});
 })();
-if (window.__test) window.__test({ get S() { return S; }, get view() { return view; }, get src() { return src; }, get flip() { return flip; }, get rip() { return rip; }, get bits() { return bits; }, get sizes() { return sizes; }, size, bookPose, world, draw, load, hit, setView: v => { view = v; } });
+if (window.__test) window.__test({ get S() { return S; }, get view() { return view; }, get src() { return src; }, get flip() { return flip; }, get rip() { return rip; }, get bits() { return bits; }, get sizes() { return sizes; }, size, bookPose, world, draw, load, hit, pack, unpack, choose, clean, setView: v => { view = v; } });
 }
