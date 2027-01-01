@@ -21,15 +21,11 @@ const size = i => sizes[i] || sizes.find(Boolean) || { w: 210, h: 297 };
 const step = (i, d) => S.order[S.order.indexOf(i) + d] ?? -1;
 const pagePose = (i, side) => {
   const p = size(i);
-  return {
-    x: side * (M + p.w / 2),
-    y: p.h / 2,
-    r: 0
-  };
+  return { x: side * (M + p.w / 2), y: p.h / 2, r: 0 };
 };
-
-const bookPose = i =>
-  pagePose(i, i === S.cur ? S.spine : -S.spine);
+// In the open spread the current page sits beside the spiral; every other page
+// of the notebook lies on the facing side until it is turned or torn.
+const bookPose = i => pagePose(i, i === S.cur ? S.spine : -S.spine);
 const rot = (x, y, r) => [x * Math.cos(r) - y * Math.sin(r), x * Math.sin(r) + y * Math.cos(r)];
 const snap = () => ({ ...S, sheets: S.sheets.map(s => ({ ...s })), ink: { ...S.ink } });
 const mark = (was = snap()) => { past.push(was); if (past.length > 80) past.shift(); };
@@ -131,14 +127,15 @@ function turning(c, i, t) {                       // a page bending around the s
 }
 function book(c) {
   const s = S.spine;
-  const cur = S.cur;
+  const cur = S.cur < 0 ? -1 : S.cur;
   const prev = cur < 0 ? -1 : step(cur, -1);
   const next = cur < 0 ? -1 : step(cur, 1);
 
+  // The spread: the current page beside the spiral, the page facing it on the
+  // other side. While a page turns, the page underneath shows; while a page
+  // tears, the next page is already under it. A page never just disappears.
   const active = flip ? flip.under : rip ? next : cur;
-  const other = flip
-    ? (flip.d > 0 ? prev : step(flip.i, -1))
-    : prev;
+  const other = flip ? (flip.d > 0 ? prev : step(flip.i, -1)) : prev;
 
   const ids = [active, other].filter(i => i >= 0);
   const W = Math.max(M + 1, ...ids.map(i => size(i).w + M));
@@ -154,98 +151,44 @@ function book(c) {
   c.fillStyle = '#c92f24';
   c.fillRect(-W - 1, -3, 2 * W + 2, H + 5);
 
-  const flat = (i, side) => {
-    if (i < 0) return;
-    c.save();
-    put(c, pagePose(i, side), i);
-    paper(c, i, side, false);
-    c.restore();
-  };
+  // The pages still in the notebook, seen edge-on: thin alternating slivers.
+  const left = active < 0 ? 0 : Math.min(5, S.order.length - S.order.indexOf(active));
+  for (let k = left - 1; k > 0; k--) { c.fillStyle = k % 2 ? '#fff' : '#ddd5c5'; c.fillRect(-W - k * .4, 0, 2 * W + k * .8, H + k * .4); }
 
-  // Current page and the page facing it.
+  const flat = (i, side) => { c.save(); put(c, pagePose(i, side), i); paper(c, i, side, false); c.restore(); };
+
+  // The page being turned to, or the page already under a tearing page, and
+  // the page facing it. Whatever the hand does, one half of the spread stays put.
   flat(active, s);
   flat(other, -s);
 
-  if (cur < 0 && !flip) {
-    c.fillStyle = '#fff';
-    c.font = "700 11px 'Playpen Sans Hebrew',Assistant,Arial,sans-serif";
-    c.textAlign = 'center';
-    c.direction = 'rtl';
-    c.fillText('כל הדפים על השולחן', 0, H / 2);
-  }
+  if (cur < 0 && !flip) { c.fillStyle = '#fff'; c.font = "700 11px 'Playpen Sans Hebrew',Assistant,Arial,sans-serif"; c.textAlign = 'center'; c.direction = 'rtl'; c.fillText('כל הדפים על השולחן', 0, H / 2); }
 
-  // Torn pages leave their narrow stubs attached to the binding.
-  const stubPage =
-    S.sheets.filter(q => q.i < (active < 0 ? src.n : active)).at(-1)?.i ?? -1;
+  // A torn page leaves a narrow stub attached to the binding.
+  const stub = S.sheets.filter(q => q.i < (active < 0 ? src.n : active)).at(-1)?.i ?? -1;
+  if (stub >= 0) { c.save(); put(c, pagePose(stub, s), stub); c.fillStyle = '#efe9dc'; const e = edge(stub, s); c.fill(e.stub); c.strokeStyle = 'rgba(60,45,20,.4)'; c.lineWidth = .3; c.stroke(e.stub); c.restore(); }
 
-  if (stubPage >= 0) {
-    c.save();
-    put(c, pagePose(stubPage, s), stubPage);
-    c.fillStyle = '#efe9dc';
-    const e = edge(stubPage, s);
-    c.fill(e.stub);
-    c.strokeStyle = 'rgba(60,45,20,.4)';
-    c.lineWidth = .3;
-    c.stroke(e.stub);
-    c.restore();
-  }
-
-  // Page being torn.
+  // The page swinging free while it is being torn; the page below already waits.
   if (rip) {
-    const o = ripPose();
-    const e = edge(rip.i, s);
-    const h = size(rip.i).h;
-
-    c.save();
-    c.beginPath();
-    c.rect(
-      -3000,
-      rip.dir > 0 ? 0 : o.py,
-      6000,
-      rip.dir > 0 ? o.py : h - o.py
-    );
-    c.clip();
-
-    put(c, pagePose(rip.i, s), rip.i);
-    c.fillStyle = '#efe9dc';
-    c.fill(e.stub);
-    c.restore();
-
-    c.save();
-    c.beginPath();
-    c.rect(s > 0 ? .5 : -3000, -3000, 2999.5, 6000);
-    c.clip();
-    sheet(c, o, rip.i, s, rip.p * .6);
-    c.restore();
+    const o = ripPose(), e = edge(rip.i, s), h = size(rip.i).h;
+    c.save(); c.beginPath(); c.rect(-3000, rip.dir > 0 ? 0 : o.py, 6000, rip.dir > 0 ? o.py : h - o.py); c.clip(); put(c, pagePose(rip.i, s), rip.i); c.fillStyle = '#efe9dc'; c.fill(e.stub); c.restore();
+    c.save(); c.beginPath(); c.rect(s > 0 ? .5 : -3000, -3000, 2999.5, 6000); c.clip(); sheet(c, o, rip.i, s, rip.p * .6); c.restore();
   }
 
-  // Curl animation.
+  // A page being turned sweeps across the spiral and comes to rest on the
+  // other half of the spread - it stays in the notebook, it does not vanish.
   if (flip) {
-    c.fillStyle = `rgba(40,30,15,${.18 * (1 - flip.t)})`;
-    turning(c, flip.i, flip.t);
+    const k = flip.t;
+    c.fillStyle = `rgba(40,30,15,${(.18 * (1 - k)).toFixed(3)})`;
+    c.fillRect(-W, 0, 2 * W, H);
+    turning(c, flip.i, k);
   }
 
-  // Spiral.
-  const e = edge(cur >= 0 ? cur : (ids[0] ?? 0), s);
-  c.lineCap = 'round';
-
-  for (let k = 0; k < e.n; k++) {
-    const y = e.y0 + k * HOLE;
-    const a = s * (M - EDGE);
-    const b = -s * 3.5;
-
-    for (const [w, q, d] of [
-      [2, '#2b2621', 0],
-      [.7, '#b9b0a4', -.4]
-    ]) {
-      c.strokeStyle = q;
-      c.lineWidth = w;
-      c.beginPath();
-      c.moveTo(a, y + d);
-      c.quadraticCurveTo((a + b) / 2, y - 3 + d, b, y + d);
-      c.stroke();
-    }
-  }
+  // The spiral, in the middle of the spread.
+  const e = edge(active >= 0 ? active : other >= 0 ? other : (S.sheets.at(-1)?.i ?? 0), s); c.lineCap = 'round';
+  for (let k = 0; k < e.n; k++) { const y = e.y0 + k * HOLE, a = s * (M - EDGE), b = -s * 3.5;
+    for (const [w, q, d] of [[2, '#2b2621', 0], [.7, '#b9b0a4', -.4]]) { c.strokeStyle = q; c.lineWidth = w; c.beginPath(); c.moveTo(a, y + d); c.quadraticCurveTo((a + b) / 2, y - 3 + d, b, y + d); c.stroke(); } }
+}
 
 function draw() {
   const css = getComputedStyle(document.body).backgroundColor, { x, y, z } = view;
@@ -305,30 +248,11 @@ function goTo(x0, y0, x1, y1, ms = 350, pad = 14, top = 0) {
 }
 function bounds() {
   const ids = [S.cur, step(S.cur, -1)].filter(i => i >= 0);
-
-  const W = Math.max(
-    M + 1,
-    ...ids.map(i => size(i).w + M)
-  );
-
+  const W = Math.max(M + 1, ...ids.map(i => size(i).w + M));
   const H = Math.max(1, ...ids.map(i => size(i).h));
-
   const b = [-W - 5, -4, W + 5, H + 5];
-
-  for (const s of S.sheets) {
-    const q = size(s.i);
-    const c = Math.abs(Math.cos(s.r));
-    const n = Math.abs(Math.sin(s.r));
-
-    const w = (q.w / 2 + M) * c + q.h / 2 * n;
-    const h = q.h / 2 * c + (q.w / 2 + M) * n;
-
-    b[0] = Math.min(b[0], s.x - w);
-    b[1] = Math.min(b[1], s.y - h);
-    b[2] = Math.max(b[2], s.x + w);
-    b[3] = Math.max(b[3], s.y + h);
-  }
-
+  for (const s of S.sheets) { const q = size(s.i), c = Math.abs(Math.cos(s.r)), n = Math.abs(Math.sin(s.r)), w = (q.w / 2 + M) * c + q.h / 2 * n, h = q.h / 2 * c + (q.w / 2 + M) * n;
+    b[0] = Math.min(b[0], s.x - w); b[1] = Math.min(b[1], s.y - h); b[2] = Math.max(b[2], s.x + w); b[3] = Math.max(b[3], s.y + h); }
   return b;
 }
 const fit = ms => goTo(...bounds(), ms, 14, $('hint').hidden ? 0 : 44);   // keep the hint off the notebook
@@ -380,50 +304,11 @@ const at = e => { const r = stage.getBoundingClientRect(); return { x: e.clientX
 const world = p => ({ x: (p.x - view.x) / view.z, y: (p.y - view.y) / view.z });
 const local = (o, i, w) => { const p = size(i), [x, y] = rot(w.x - o.x, w.y - o.y, -o.r); return { x: x + p.w / 2, y: y + p.h / 2 }; };
 function hit(w) {
-  const inside = (o, i, s) => {
-    const q = local(o, i, w);
-    const p = size(i);
-
-    return q.y >= 0 &&
-      q.y <= p.h &&
-      q.x >= (s > 0 ? -M : 0) &&
-      q.x <= p.w + (s > 0 ? 0 : M)
-        ? q
-        : null;
-  };
-
-  // Detached pages first.
-  for (let k = S.sheets.length - 1; k >= 0; k--) {
-    const o = S.sheets[k];
-    const q = inside(o, o.i, o.s);
-
-    if (q) return { i: o.i, o, q };
-  }
-
-  // Both pages in the open notebook.
-  if (S.cur >= 0) {
-    const pages = [
-      { i: step(S.cur, -1), side: -S.spine },
-      { i: S.cur, side: S.spine }
-    ];
-
-    for (const page of pages) {
-      if (page.i < 0) continue;
-
-      const o = pagePose(page.i, page.side);
-      const q = inside(o, page.i, page.side);
-
-      if (q) {
-        return {
-          i: page.i,
-          o,
-          q,
-          book: true,
-          current: page.i === S.cur
-        };
-      }
-    }
-  }
+  const inside = (o, i, s) => { const q = local(o, i, w), p = size(i); return q.y >= 0 && q.y <= p.h && q.x >= (s > 0 ? -M : 0) && q.x <= p.w + (s > 0 ? 0 : M) ? q : null; };
+  for (let k = S.sheets.length - 1; k >= 0; k--) { const o = S.sheets[k], q = inside(o, o.i, o.s); if (q) return { i: o.i, o, q }; }
+  // The open spread: the page facing the current one, then the current page.
+  if (S.cur >= 0) { const pages = [{ i: step(S.cur, -1), side: -S.spine }, { i: S.cur, side: S.spine }];
+    for (const g of pages) { if (g.i < 0) continue; const o = pagePose(g.i, g.side), q = inside(o, g.i, g.side); if (q) return { i: g.i, o, q, book: true }; } }
 }
 const wideOf = (o, i) => { const p = size(i); return (p.w + M) * Math.abs(Math.cos(o.r)) + p.h * Math.abs(Math.sin(o.r)); };
 const tallOf = (o, i) => { const p = size(i); return p.h * Math.abs(Math.cos(o.r)) + (p.w + M) * Math.abs(Math.sin(o.r)); };
@@ -564,89 +449,19 @@ async function load(blob, name, state) {
   } catch (e) { console.warn(e); doc?.destroy(); toast(e?.name === 'PasswordException' ? 'הקובץ מוגן בסיסמה, ואת זה עוד אי אפשר לפתוח כאן' : 'לא הצלחתי לפתוח את הקובץ. האם זה PDF?'); return false; }
 }
 const range = n => Array.from({ length: n }, (_, i) => i);
-function clean(q, n) {
-  const num = v =>
-    typeof v === 'number' && isFinite(v) && Math.abs(v) < 1e5;
-
-  const page = i =>
-    Number.isInteger(i) && i >= 0 && i < n;
-
-  const seen = new Set();
-  const ink = {};
-
-  const sheets = (Array.isArray(q?.sheets) ? q.sheets : [])
-    .filter(s =>
-      s &&
-      page(s.i) &&
-      num(s.x) &&
-      num(s.y) &&
-      num(s.r) &&
-      !seen.has(s.i) &&
-      seen.add(s.i)
-    )
-    .map(s => ({
-      i: s.i,
-      s: s.s > 0 ? 1 : -1,
-      x: s.x,
-      y: s.y,
-      r: s.r
-    }));
-
-  for (const i in q?.ink || {}) {
-    if (page(+i) && Array.isArray(q.ink[i])) {
-      ink[i] = q.ink[i]
-        .filter(s =>
-          s &&
-          /^#[0-9a-f]{6}$/i.test(s.c) &&
-          num(s.w) &&
-          s.w > 0 &&
-          Array.isArray(s.p) &&
-          s.p.length > 1 &&
-          s.p.length % 2 === 0 &&
-          s.p.every(num)
-        )
-        .map(s => ({
-          c: s.c,
-          w: s.w,
-          m: s.m ? 1 : 0,
-          p: s.p
-        }));
-    }
-  }
-
-  const order = [];
-
-  for (const i of Array.isArray(q?.order) ? q.order : []) {
-    if (page(i) && !seen.has(i)) {
-      seen.add(i);
-      order.push(i);
-    }
-  }
-
-  for (let i = 0; i < n; i++) {
-    if (!seen.has(i)) order.push(i);
-  }
-
-  let cur = order.includes(q?.cur)
-    ? q.cur
-    : order[0] ?? -1;
-
-  // Old sessions opened on page 1; move to page 2
-  // so page 1 is visible opposite it.
-  if (q?.spread !== 2 && cur === order[0] && order.length > 1) {
-    cur = order[1];
-  }
-
-  return {
-    cur,
-    spine: q?.spine > 0 ? 1 : -1,
-    order,
-    sheets,
-    ink,
-    tore: !!q?.tore,
-    spread: 2
-  };
+function clean(q, n) {                            // also brings states saved before pages could change places up to date
+  const num = v => typeof v === 'number' && isFinite(v) && Math.abs(v) < 1e5, page = i => Number.isInteger(i) && i >= 0 && i < n, seen = new Set(), ink = {};
+  const sheets = (Array.isArray(q?.sheets) ? q.sheets : []).filter(s => s && page(s.i) && num(s.x) && num(s.y) && num(s.r) && !seen.has(s.i) && seen.add(s.i)).map(s => ({ i: s.i, s: s.s > 0 ? 1 : -1, x: s.x, y: s.y, r: s.r }));
+  for (const i in q?.ink || {}) if (page(+i) && Array.isArray(q.ink[i])) ink[i] = q.ink[i].filter(s => s && /^#[0-9a-f]{6}$/i.test(s.c) && num(s.w) && s.w > 0 && Array.isArray(s.p) && s.p.length > 1 && s.p.length % 2 === 0 && s.p.every(num)).map(s => ({ c: s.c, w: s.w, m: s.m ? 1 : 0, p: s.p }));
+  const order = []; for (const i of Array.isArray(q?.order) ? q.order : []) if (page(i) && !seen.has(i)) { seen.add(i); order.push(i); }
+  for (const i of range(n)) if (!seen.has(i)) order.push(i);
+  let cur = order.includes(q?.cur) ? q.cur : order[0] ?? -1;
+  // Desks saved by the one-page version opened on page 1 alone; a spread wants
+  // a page facing the current one, so such desks reopen on page 2.
+  if (q?.spread !== 2 && cur === order[0] && order.length > 1) cur = order[1];
+  return { cur, spine: q?.spine > 0 ? 1 : -1, order, sheets, ink, tore: !!q?.tore, spread: 2 };
 }
+
 function use(s, sz, state, blob, name) {
   src.close?.(); gen++; for (const i in bits) if (bits[i].cv) bits[i].cv.width = 0;
   src = s; sizes = sz; bits = {}; past = []; sel = flip = rip = live = drag = null; busy = false; S = clean(state, s.n); file = blob; fileName = name;
