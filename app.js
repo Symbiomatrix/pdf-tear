@@ -191,9 +191,9 @@ function measure() {
   const r = stage.getBoundingClientRect(), first = !vw; vw = r.width; vh = r.height; dpr = Math.min(window.devicePixelRatio || 1, 3);
   cv.width = Math.round(vw * dpr); cv.height = Math.round(vh * dpr); if (first) fit(0); dirty();
 }
-function goTo(x0, y0, x1, y1, ms = 350, pad = 14) {
-  const z = clamp(Math.min((vw - pad * 2) / (x1 - x0), (vh - pad * 2) / (y1 - y0)), .15, 8), a = { ...view };
-  const b = { z, x: vw / 2 - (x0 + x1) / 2 * z, y: vh / 2 - (y0 + y1) / 2 * z };
+function goTo(x0, y0, x1, y1, ms = 350, pad = 14, top = 0) {
+  const z = clamp(Math.min((vw - pad * 2) / (x1 - x0), (vh - top - pad * 2) / (y1 - y0)), .15, 8), a = { ...view };
+  const b = { z, x: vw / 2 - (x0 + x1) / 2 * z, y: (vh + top) / 2 - (y0 + y1) / 2 * z };
   return tween(ms, t => { view = { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t) }; });
 }
 function bounds() {
@@ -202,7 +202,7 @@ function bounds() {
     b[0] = Math.min(b[0], s.x - w); b[1] = Math.min(b[1], s.y - h); b[2] = Math.max(b[2], s.x + w); b[3] = Math.max(b[3], s.y + h); }
   return b;
 }
-const fit = ms => goTo(...bounds(), ms);
+const fit = ms => goTo(...bounds(), ms, 14, $('hint').hidden ? 0 : 44);   // keep the hint off the notebook
 const focus = (o, i) => { const p = size(i); return goTo(o.x - p.w / 2 - M, o.y - p.h / 2, o.x + p.w / 2 + M, o.y + p.h / 2, 350, 6); };
 const zoomAt = (px, py, z) => { z = clamp(z, .15, 8); const k = z / view.z; view = { z, x: px - (px - view.x) * k, y: py - (py - view.y) * k }; dirty(); };
 
@@ -354,7 +354,7 @@ async function load(blob, name, state) {
 function use(s, sz, state, blob, name) {
   src.close?.(); gen++; for (const i in bits) if (bits[i].cv) bits[i].cv.width = 0;
   src = s; sizes = sz; bits = {}; past = []; sel = flip = rip = live = drag = null; busy = false; S = state; file = blob; fileName = name;
-  $('name').textContent = name || 'תולשים דפים'; fit(0); changed();
+  $('name').textContent = name || 'תולשים דפים'; tool = 'hand'; ui(); fit(0); changed();
 }
 async function sample() {
   const sz = await Promise.all(Array.from({ length: SAMPLE.n }, (_, i) => SAMPLE.size(i))), p = sz[0];
