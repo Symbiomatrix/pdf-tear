@@ -17,6 +17,7 @@ The PDF never leaves the device: the page has no server and sends the file nowhe
 - `sample.js`: the sample notebook
 
 No build step: serve the folder as a static site.
+After a change to `app.js` or `sample.js`, raise `?v=` in `index.html`, so that browsers fetch the new file.
 
 ## Third-party
 
