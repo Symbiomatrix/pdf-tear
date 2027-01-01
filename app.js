@@ -33,11 +33,92 @@ const changed = () => { ui(); dirty(); save(); };
 
 /* ---------- page jump ---------- */
 let whereBuilt = false;
+/* ---------- page jump ---------- */
+function makeSpinner(input, min, maxFn, onChange) {
+  let drag = null, lpTimer = null, lastTap = 0;
+  const getMax = () => typeof maxFn === 'function' ? maxFn() : maxFn;
+
+  input.readOnly = true;
+  input.inputMode = 'none';
+
+  input.addEventListener('pointerdown', e => {
+    if (e.button > 0 || input.disabled) return;
+    drag = {
+      id: e.pointerId,
+      startY: e.clientY,
+      startVal: parseFloat(input.value) || min,
+      moved: false,
+      value: parseFloat(input.value) || min
+    };
+    try { input.setPointerCapture(e.pointerId); } catch {}
+    clearTimeout(lpTimer);
+    lpTimer = setTimeout(() => {
+      if (drag && !drag.moved) { enterEdit(); drag = null; }
+    }, 500);
+  });
+
+  input.addEventListener('pointermove', e => {
+    if (!drag || drag.id !== e.pointerId) return;
+    const dy = e.clientY - drag.startY;
+    if (Math.abs(dy) < 10) return;
+    drag.moved = true;
+    clearTimeout(lpTimer);
+    const steps = Math.round(dy / 30);
+    const max = getMax();
+    let v = clamp(drag.startVal - steps, min, max);
+    if (v !== drag.value) { drag.value = v; input.value = v; }
+  });
+
+  const endDrag = e => {
+    if (!drag || drag.id !== e.pointerId) return;
+    clearTimeout(lpTimer);
+    const wasMoved = drag.moved, finalVal = drag.value;
+    drag = null;
+    try { input.releasePointerCapture(e.pointerId); } catch {}
+    if (wasMoved) {
+      onChange(finalVal);
+      ui();   // sync display in case onChange bailed (busy/flip/rip)
+    } else {
+      const now = performance.now();
+      if (now - lastTap < 350) { enterEdit(); lastTap = 0; }
+      else lastTap = now;
+    }
+  };
+
+  input.addEventListener('pointerup', endDrag);
+  input.addEventListener('pointercancel', endDrag);
+
+  function enterEdit() {
+    input.readOnly = false;
+    input.inputMode = 'numeric';
+    input.focus();
+    input.select();
+  }
+
+  input.addEventListener('blur', () => {
+    if (!input.readOnly) {
+      input.readOnly = true;
+      input.inputMode = 'none';
+      const v = parseInt(input.value, 10);
+      if (!isNaN(v)) {
+        const c = clamp(v, min, getMax());
+        input.value = c;
+        onChange(c);
+      }
+    }
+  });
+
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+  });
+}
+
+let whereBuilt = false;
 function buildWhere() {
   if (whereBuilt) return;
   const where = $('where');
   if (!where) return;
-  where.innerHTML = 'עמוד <input id="pgNum" type="number" min="1" step="1" inputmode="numeric" aria-label="עמוד" style="width:3em;text-align:center"> מתוך <span id="pgTotal"></span><span id="dafWrap" style="display:none"> · דף <input id="dafNum" type="number" min="1" step="1" inputmode="numeric" aria-label="דף" style="width:3em;text-align:center"> מתוך <span id="dafTotal"></span></span>';
+  where.innerHTML = 'עמוד <input id="pgNum" type="text" inputmode="none" aria-label="עמוד" style="width:3em;text-align:center"> מתוך <span id="pgTotal"></span><span id="dafWrap" style="display:none"> · דף <input id="dafNum" type="text" inputmode="none" aria-label="דף" style="width:3em;text-align:center"> מתוך <span id="dafTotal"></span></span>';
   whereBuilt = true;
 
   const jumpTo = (pageIdx) => {
@@ -48,7 +129,7 @@ function buildWhere() {
       mark();
       S.cur = pageIdx;
       sel = null;
-      fit();
+      focusBook();          // zoom to the notebook spread, not the whole desk
       changed();
     } else {
       const sh = S.sheets.find(s => s.i === pageIdx);
@@ -57,21 +138,8 @@ function buildWhere() {
   };
 
   const pg = $('pgNum'), daf = $('dafNum');
-  const applyPg = () => {
-    const v = parseInt(pg.value, 10) - 1;
-    if (v >= 0 && v < src.n && v !== S.cur) jumpTo(v);
-    else pg.value = S.cur >= 0 ? S.cur + 1 : '';
-  };
-  pg.addEventListener('blur', applyPg);
-  pg.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applyPg(); } });
-
-  const applyDaf = () => {
-    const v = parseInt(daf.value, 10) - 1;
-    if (v >= 0 && v < S.order.length && S.order[v] !== S.cur) jumpTo(S.order[v]);
-    else daf.value = S.cur >= 0 ? S.order.indexOf(S.cur) + 1 : 1;
-  };
-  daf.addEventListener('blur', applyDaf);
-  daf.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applyDaf(); } });
+  makeSpinner(pg, 1, () => Math.max(1, src.n), v => { const idx = v - 1; if (idx >= 0 && idx < src.n) jumpTo(idx); });
+  makeSpinner(daf, 1, () => Math.max(1, S.order.length), v => { if (v >= 1 && v <= S.order.length) jumpTo(S.order[v - 1]); });
 }
   
 /* ---------- small helpers ---------- */
@@ -276,19 +344,15 @@ function draw() {
   if (o) {
     ctx.save(); put(ctx, o, o.i); ctx.strokeStyle = '#1f1b16'; ctx.lineWidth = 2 / z; ctx.stroke(edge(o.i, o.s).sheet); ctx.restore();
 
-    // page number badge at the selected sheet's top-right corner
-    const num = String(o.i + 1), fs = num.length >= 3 ? 11 : 14, R = num.length >= 3 ? 16 : 14;
-    ctx.save();
-    ctx.translate(o.x + wideOf(o, o.i) / 2, o.y - tallOf(o, o.i) / 2);
-    ctx.scale(1 / z, 1 / z);
-    ctx.translate(R, -R);
-    ctx.fillStyle = '#1f1b16';
-    ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#fff';
-    ctx.font = `700 ${fs}px Assistant, Arial, sans-serif`;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(num, 0, 1);
-    ctx.restore();
+    let badge = b.querySelector('#pgBadge');
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.id = 'pgBadge';
+      badge.style.cssText = 'position:absolute;top:-10px;right:-6px;background:#1f1b16;color:#fff;border-radius:999px;min-width:22px;height:22px;line-height:22px;text-align:center;font-size:12px;font-weight:700;padding:0 5px;box-sizing:border-box;pointer-events:none;z-index:2;';
+      if (getComputedStyle(b).position === 'static') b.style.position = 'relative';
+      b.appendChild(badge);
+    }
+    badge.textContent = String(o.i + 1);
 
     const w = b.offsetWidth || 120, yy = (o.y + tallOf(o, o.i) / 2) * z + y + 6;
     b.style.transform = `translate(${clamp(o.x * z + x - w / 2, 8, Math.max(8, vw - w - 8))}px,${clamp(yy, 8, Math.max(8, vh - 52))}px)`;
@@ -345,6 +409,12 @@ function bounds() {
   return b;
 }
 const fit = ms => goTo(...bounds(), ms, 14, $('hint').hidden ? 0 : 44);   // keep the hint off the notebook
+const focusBook = () => {
+  const ids = [S.cur, step(S.cur, -1)].filter(i => i >= 0);
+  const W = Math.max(M + 1, ...ids.map(i => size(i).w + M));
+  const H = Math.max(1, ...ids.map(i => size(i).h));
+  return goTo(-W - 5, -4, W + 5, H + 5, 350, 14, $('hint').hidden ? 0 : 44);
+};
 const focus = (o, i) => { const w = wideOf(o, i) / 2 + M / 2, h = tallOf(o, i) / 2; return goTo(o.x - w, o.y - h, o.x + w, o.y + h, 350, 6); };
 const zoomAt = (px, py, z) => { z = clamp(z, .15, 8); const k = z / view.z; view = { z, x: px - (px - view.x) * k, y: py - (py - view.y) * k }; dirty(); };
 
@@ -460,7 +530,7 @@ function endPair() {
   if (Math.abs(a - b) < .07 && a !== b) { busy = true; tween(120, t => { s.r = lerp(a, b, t); }).then(() => { busy = false; changed(); }); }   // nearly straight: make it straight
 }
 stage.addEventListener('pointerdown', e => {
-  if (e.target.closest('button, #back') || e.button > 0) return; $('menu').hidden = true; $('more').ariaExpanded = 'false';
+  if (e.target.closest('input, button, #back') || e.button > 0) return; $('menu').hidden = true; $('more').ariaExpanded = 'false';
   if (e.pointerType !== 'pen' && [...pts.values()].some(p => p.pen)) return;   // palm next to a stylus
   try { stage.setPointerCapture(e.pointerId); } catch {}
   const p = at(e); p.pen = e.pointerType === 'pen'; pts.set(e.pointerId, p);
@@ -709,13 +779,13 @@ function ui() {
     pgTotal.textContent = src.n;
     dafTotal.textContent = S.order.length;
     if (n >= 0) {
-      pg.value = n + 1;
-      daf.value = k + 1;
+      if (pg.readOnly) pg.value = n + 1;
+      if (daf.readOnly) daf.value = k + 1;
       pg.disabled = false;
       daf.disabled = S.order.length === 0;
       dafWrap.style.display = '';
     } else {
-      pg.value = '';
+      if (pg.readOnly) pg.value = '';
       pg.disabled = false;
       daf.disabled = true;
       dafWrap.style.display = 'none';
