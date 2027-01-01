@@ -160,10 +160,12 @@ function draw() {
 }
 
 /* ---------- page pictures: only what is near, sharper when zoomed in ---------- */
-let feeding = false, job = null, clock = null;      // clock: how long a page took, shown at #timing
+let feeding = false, job = null, clock = null;      // clock: how long a page took
+const timing = (what, ms) => { if (location.hash === '#timing') document.title = `${what} ${Math.round(ms)} ms, ${document.title}`.slice(0, 200); };   // for measuring on a real phone
 function onScreen(o, i) { const p = size(i), r = Math.hypot(p.w, p.h) / 2 * view.z, a = o.x * view.z + view.x, b = o.y * view.z + view.y; return a > -r && a < vw + r && b > -r && b < vh + r; }
 function wants() {
-  const w = {}, lv = i => [500, 1000, 1700, 2500].find(l => l >= Math.max(size(i).w, size(i).h * .7) * view.z * dpr * .9) || 2500;
+  const seen = S.sheets.filter(s => onScreen(s, s.i)).length, cap = seen > 10 ? 1000 : seen > 4 ? 1700 : 2500;   // a desk full of pages must fit in a phone's memory
+  const w = {}, lv = i => Math.min(cap, [500, 1000, 1700, 2500].find(l => l >= Math.max(size(i).w, size(i).h * .7) * view.z * dpr * .9) || 2500);
   const near = [S.cur, step(S.cur, 1), step(S.cur, -1), flip?.i ?? -1, flip?.under ?? -1], open = S.cur >= 0 && onScreen(bookPose(S.cur), S.cur);
   near.forEach((i, k) => { if (i >= 0) w[i] = Math.max(w[i] || 0, open ? Math.min(lv(i), k ? 1000 : 9999) : 500); });
   for (const s of S.sheets) w[s.i] = onScreen(s, s.i) ? lv(s.i) : 500;
@@ -183,7 +185,7 @@ async function feed() {
     const c = q.getContext('2d'); if (src.paint) { c.scale(k, k); src.paint(i, c); } else await src.render(i, c, q.width, f => { job.cancel = f; });
     if (g === gen) { if (bits[i]?.cv) bits[i].cv.width = 0; bits[i] = { cv: q, lv }; }
   } catch (e) { if (e?.name === 'RenderingCancelledException') return; console.warn(e); if (g === gen) { bits[i] = { ...bits[i], bad: true }; toast(`לא הצלחתי להציג את עמוד ${i + 1}`); } }
-  finally { feeding = false; job = null; if (clock && bits[S.cur]?.cv) { if (location.hash === '#timing') toast(`${clock.what} ${Math.round(performance.now() - clock.t)} ms`); clock = null; } dirty(); }
+  finally { feeding = false; job = null; if (clock && bits[S.cur]?.cv) { timing(clock.what, performance.now() - clock.t); clock = null; } dirty(); }
 }
 
 /* ---------- view ---------- */
@@ -215,7 +217,7 @@ async function turn(d) {
 async function endFlip(d, go) {
   busy = true; const f = flip, a = f.t, b = (d > 0) === go ? 1 : 0;
   await tween(120 + 330 * Math.abs(b - a), t => { f.t = lerp(a, b, t); });
-  if (flip === f) { flip = null; if (go) { S.cur = d > 0 ? f.under : f.i; clock = bits[S.cur]?.cv ? null : { t: performance.now(), what: 'page' }; if (!clock && location.hash === '#timing') toast('page 0 ms'); } } busy = false; changed();
+  if (flip === f) { flip = null; if (go) { S.cur = d > 0 ? f.under : f.i; clock = bits[S.cur]?.cv ? null : { t: performance.now(), what: 'page' }; if (!clock) timing('page', 0); } } busy = false; changed();
 }
 function pull(pose) {                             // the page leaves the notebook and becomes a sheet
   const i = rip.i; mark(); const nx = step(i, 1), pv = step(i, -1);
