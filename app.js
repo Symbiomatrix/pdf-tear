@@ -100,6 +100,40 @@ function sheet(c, o, i, s, lift = 0) {
   for (const [d, a] of [[2.2 + lift * 4, .16], [.8 + lift, .2]]) { c.save(); c.translate(d * .5, d); put(c, o, i); c.fillStyle = `rgba(50,30,0,${a})`; c.fill(e.sheet); c.restore(); }
   c.save(); put(c, o, i); paper(c, i, s, true); c.restore();
 }
+function coverPage(c, p, title) {                 // draws a cover in local page coords
+  c.save();
+  c.fillStyle = '#a3241b';
+  c.fillRect(0, 0, p.w, p.h);
+  c.strokeStyle = 'rgba(0,0,0,.12)';
+  c.lineWidth = Math.max(.8, p.w * .004);
+  c.strokeRect(p.w * .035, p.h * .025, p.w * .93, p.h * .95);
+  if (title) {
+    const words = title.split(/\s+/).filter(Boolean);
+    if (!words.length) words.push('תולשים דפים');
+    const maxW = p.w * .78, maxH = p.h * .55;
+    let fs = Math.min(p.w, p.h) * .12, lines, lh, th;
+    for (; fs > 5; fs *= 0.92) {
+      c.font = `700 ${fs}px 'Playpen Sans Hebrew',Assistant,Arial,sans-serif`;
+      lines = [];
+      let line = '';
+      for (const w of words) {
+        const test = line ? line + ' ' + w : w;
+        if (c.measureText(test).width > maxW && line) { lines.push(line); line = w; }
+        else line = test;
+      }
+      if (line) lines.push(line);
+      lh = fs * 1.25; th = lines.length * lh;
+      if (th <= maxH && lines.every(l => c.measureText(l).width <= maxW)) break;
+    }
+    c.fillStyle = '#fff';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.direction = 'rtl';
+    const y0 = p.h / 2 - th / 2 + lh / 2;
+    lines.forEach((l, i) => c.fillText(l, p.w / 2, y0 + i * lh));
+  }
+  c.restore();
+}
 function ripPose() {                              // the page swings around the point where it is still attached
   const { i, p, dir } = rip, h = size(i).h, o = bookPose(i), py = dir > 0 ? p * h : (1 - p) * h;
   const side = i === S.cur ? S.spine : -S.spine;
@@ -154,10 +188,12 @@ function book(c) {
 
   const flat = (i, side) => { c.save(); put(c, pagePose(i, side), i); paper(c, i, side, false); c.restore(); };
 
-  flat(active, s);
-  flat(other, -s);
+  const coverSize = size(0);
+  if (active >= 0) flat(active, s);
+  else if (!flip) { c.save(); put(c, pagePose(0, s), 0); coverPage(c, coverSize, null); c.restore(); }
 
-  if (cur < 0 && !flip) { c.fillStyle = '#fff'; c.font = "700 11px 'Playpen Sans Hebrew',Assistant,Arial,sans-serif"; c.textAlign = 'center'; c.direction = 'rtl'; c.fillText('כל הדפים על השולחן', 0, H / 2); }
+  if (other >= 0) flat(other, -s);
+  else if (!flip) { c.save(); put(c, pagePose(0, -s), 0); coverPage(c, coverSize, fileName || 'תולשים דפים'); c.restore(); }
 
   const stubSheet = S.sheets.filter(q => q.i < (active < 0 ? src.n : active)).at(-1);
   if (stubSheet) {
