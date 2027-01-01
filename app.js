@@ -31,6 +31,49 @@ const snap = () => ({ ...S, sheets: S.sheets.map(s => ({ ...s })), ink: { ...S.i
 const mark = (was = snap()) => { past.push(was); if (past.length > 80) past.shift(); };
 const changed = () => { ui(); dirty(); save(); };
 
+/* ---------- page jump ---------- */
+let whereBuilt = false;
+function buildWhere() {
+  if (whereBuilt) return;
+  const where = $('where');
+  if (!where) return;
+  where.innerHTML = 'עמוד <input id="pgNum" type="number" min="1" step="1" inputmode="numeric" aria-label="עמוד" style="width:3em;text-align:center"> מתוך <span id="pgTotal"></span><span id="dafWrap" style="display:none"> · דף <input id="dafNum" type="number" min="1" step="1" inputmode="numeric" aria-label="דף" style="width:3em;text-align:center"> מתוך <span id="dafTotal"></span></span>';
+  whereBuilt = true;
+
+  const jumpTo = (pageIdx) => {
+    if (pageIdx < 0 || pageIdx >= src.n) return;
+    if (busy || flip || rip) return;
+    if (S.order.indexOf(pageIdx) >= 0) {
+      if (pageIdx === S.cur) return;
+      mark();
+      S.cur = pageIdx;
+      sel = null;
+      fit();
+      changed();
+    } else {
+      const sh = S.sheets.find(s => s.i === pageIdx);
+      if (sh) { sel = pageIdx; focus(sh, pageIdx); changed(); }
+    }
+  };
+
+  const pg = $('pgNum'), daf = $('dafNum');
+  const applyPg = () => {
+    const v = parseInt(pg.value, 10) - 1;
+    if (v >= 0 && v < src.n && v !== S.cur) jumpTo(v);
+    else pg.value = S.cur >= 0 ? S.cur + 1 : '';
+  };
+  pg.addEventListener('blur', applyPg);
+  pg.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applyPg(); } });
+
+  const applyDaf = () => {
+    const v = parseInt(daf.value, 10) - 1;
+    if (v >= 0 && v < S.order.length && S.order[v] !== S.cur) jumpTo(S.order[v]);
+    else daf.value = S.cur >= 0 ? S.order.indexOf(S.cur) + 1 : 1;
+  };
+  daf.addEventListener('blur', applyDaf);
+  daf.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applyDaf(); } });
+}
+  
 /* ---------- small helpers ---------- */
 let asked = false;
 const dirty = () => { if (!asked) { asked = true; requestAnimationFrame(() => { asked = false; draw(); }); } };
@@ -232,6 +275,21 @@ function draw() {
   const o = !drag && !pinch && tool === 'hand' && S.sheets.find(s => s.i === sel), b = $('back'); b.hidden = !o;
   if (o) {
     ctx.save(); put(ctx, o, o.i); ctx.strokeStyle = '#1f1b16'; ctx.lineWidth = 2 / z; ctx.stroke(edge(o.i, o.s).sheet); ctx.restore();
+
+    // page number badge at the selected sheet's top-right corner
+    const num = String(o.i + 1), fs = num.length >= 3 ? 11 : 14, R = num.length >= 3 ? 16 : 14;
+    ctx.save();
+    ctx.translate(o.x + wideOf(o, o.i) / 2, o.y - tallOf(o, o.i) / 2);
+    ctx.scale(1 / z, 1 / z);
+    ctx.translate(R, -R);
+    ctx.fillStyle = '#1f1b16';
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = `700 ${fs}px Assistant, Arial, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(num, 0, 1);
+    ctx.restore();
+
     const w = b.offsetWidth || 120, yy = (o.y + tallOf(o, o.i) / 2) * z + y + 6;
     b.style.transform = `translate(${clamp(o.x * z + x - w / 2, 8, Math.max(8, vw - w - 8))}px,${clamp(yy, 8, Math.max(8, vh - 52))}px)`;
   }
@@ -643,8 +701,27 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sav
 
 /* ---------- buttons ---------- */
 function ui() {
-  const n = S.cur; const k = S.order.indexOf(n), plain = S.order.every((v, q) => !q || v > S.order[q - 1]);   // pages moved around: also say where this one stands
-  $('where').textContent = n < 0 ? 'המחברת ריקה' : plain ? `עמוד ${n + 1} מתוך ${src.n}` : `עמוד ${n + 1} · דף ${k + 1} מתוך ${S.order.length}`;
+  buildWhere();
+  const n = S.cur, k = S.order.indexOf(n);
+
+  const pg = $('pgNum'), daf = $('dafNum'), pgTotal = $('pgTotal'), dafTotal = $('dafTotal'), dafWrap = $('dafWrap');
+  if (pg) {
+    pgTotal.textContent = src.n;
+    dafTotal.textContent = S.order.length;
+    if (n >= 0) {
+      pg.value = n + 1;
+      daf.value = k + 1;
+      pg.disabled = false;
+      daf.disabled = S.order.length === 0;
+      dafWrap.style.display = '';
+    } else {
+      pg.value = '';
+      pg.disabled = false;
+      daf.disabled = true;
+      dafWrap.style.display = 'none';
+    }
+  }
+
   // the arrows follow the paper: with the binding on the right, the next page is on the left
   const L = S.spine < 0 ? 1 : -1; $('next').disabled = step(n, -L) < 0; $('prev').disabled = step(n, L) < 0;
   $('next').ariaLabel = L > 0 ? 'לעמוד הקודם' : 'לעמוד הבא'; $('prev').ariaLabel = L > 0 ? 'לעמוד הבא' : 'לעמוד הקודם';
@@ -671,7 +748,9 @@ item('mBack', () => { mark(); if (S.sheets.length) S.cur = Math.min(...S.sheets.
 item('mInk', () => { mark(); S.ink = {}; changed(); });
 item('mClose', async () => { if (await ask('לסגור את הקובץ?', 'הקובץ, הדפים שתלשת והציורים יימחקו מהדפדפן הזה. הקובץ המקורי במכשיר לא ישתנה.', 'לסגור')) { await sample(); flush(); } });
 addEventListener('keydown', e => {
-  if ($('ask').open) return; if (e.key === 'Escape') { $('menu').hidden = true; sel = null; dirty(); }
+  if ($('ask').open) return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+  if (e.key === 'Escape') { $('menu').hidden = true; sel = null; dirty(); }
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); undo(); } if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === 'ArrowLeft') turn(S.spine < 0 ? 1 : -1); if (e.key === 'ArrowRight') turn(S.spine < 0 ? -1 : 1); if (e.code === 'KeyT') tearNow();
   if (e.key === '+' || e.key === '=') zoomAt(vw / 2, vh / 2, view.z * 1.25); if (e.key === '-') zoomAt(vw / 2, vh / 2, view.z / 1.25);
