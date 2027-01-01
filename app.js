@@ -32,8 +32,6 @@ const mark = (was = snap()) => { past.push(was); if (past.length > 80) past.shif
 const changed = () => { ui(); dirty(); save(); };
 
 /* ---------- page jump ---------- */
-let whereBuilt = false;
-/* ---------- page jump ---------- */
 function makeSpinner(input, min, maxFn, onChange) {
   let drag = null, lpTimer = null, lastTap = 0;
   const getMax = () => typeof maxFn === 'function' ? maxFn() : maxFn;
