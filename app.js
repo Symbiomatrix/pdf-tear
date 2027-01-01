@@ -31,6 +31,80 @@ const snap = () => ({ ...S, sheets: S.sheets.map(s => ({ ...s })), ink: { ...S.i
 const mark = (was = snap()) => { past.push(was); if (past.length > 80) past.shift(); };
 const changed = () => { ui(); dirty(); save(); };
 
+/* ---------- leafing / tear helpers ---------- */
+const fwd = () => S.spine < 0 ? 1 : -1;
+const bwd = () => S.spine < 0 ? -1 : 1;
+
+const leafQueue = [];
+let leafRunning = false;
+function queueLeaf(d) {
+  if (S.order.length < 2) return;
+  if (leafQueue.length > 20) return;
+  leafQueue.push(d);
+  runLeaf();
+}
+async function runLeaf() {
+  if (leafRunning) return;
+  leafRunning = true;
+  try {
+    while (leafQueue.length) {
+      const d = leafQueue.shift();
+      if (busy || flip || rip) { leafQueue.unshift(d); await new Promise(r => setTimeout(r, 30)); continue; }
+      const to = step(S.cur, d);
+      if (to < 0) continue;
+      busy = true;
+      flip = d > 0 ? { i: S.cur, under: to, t: 0 } : { i: to, under: S.cur, t: 1 };
+      await endFlip(d, true, true);
+    }
+  } finally { leafRunning = false; }
+}
+
+function jumpToPage(pageIdx) {
+  if (pageIdx < 0 || pageIdx >= src.n) return;
+  if (busy || flip || rip) return;
+  if (S.order.indexOf(pageIdx) >= 0) {
+    if (pageIdx === S.cur) return;
+    mark();
+    S.cur = pageIdx;
+    sel = null;
+    focusBook();
+    changed();
+  } else {
+    const sh = S.sheets.find(s => s.i === pageIdx);
+    if (sh) { sel = pageIdx; focus(sh, pageIdx); changed(); }
+  }
+}
+
+let lastPointerWorld = { x: 0, y: 0 };
+async function tearPage(target, cursorPos) {
+  if (busy || flip || rip || target < 0) return;
+  busy = true; const g = gen;
+  if (!sizes[target]) { sizes[target] = await src.size(target).catch(() => size(target)); if (g !== gen) { busy = false; return; } }
+  rip = { i: target, p: 0, dir: 1 };
+  await tween(420, t => { if (rip) rip.p = t; });
+  if (!rip) { busy = false; return; }
+  const s = pull(ripPose());
+  const a = { ...s }, p = size(s.i);
+  const rest = cursorPos || { x: S.spine * (M + p.w / 2 + 40), y: p.h / 2 };
+  await tween(380, t => {
+    s.x = lerp(a.x, rest.x, t);
+    s.y = lerp(a.y, rest.y, t);
+    s.r = lerp(a.r, 0, t);
+    s.lift = 1 - t;
+  });
+  busy = false; changed();
+}
+function tearLeft() {
+  if (S.cur < 0) return;
+  const target = S.spine === -1 ? S.cur : step(S.cur, -1);
+  if (target >= 0) tearPage(target, lastPointerWorld);
+}
+function tearRight() {
+  if (S.cur < 0) return;
+  const target = S.spine === 1 ? S.cur : step(S.cur, -1);
+  if (target >= 0) tearPage(target, lastPointerWorld);
+}
+
 /* ---------- page jump ---------- */
 function makeSpinner(input, min, maxFn, onChange) {
   let drag = null, lpTimer = null, lastTap = 0;
@@ -109,6 +183,23 @@ function makeSpinner(input, min, maxFn, onChange) {
   input.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
   });
+
+  let wheelAccum = 0, wheelTimer = null;
+  input.addEventListener('wheel', e => {
+    if (input.disabled) return;
+    e.preventDefault();
+    if (!input.readOnly) return;                     // editing → ignore wheel
+    wheelAccum += e.deltaY > 0 ? -1 : 1;
+    clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(() => {
+      if (wheelAccum !== 0) {
+        const cur = parseInt(input.value, 10) || min;
+        const next = clamp(cur + wheelAccum, min, getMax());
+        if (next !== cur) { input.value = next; onChange(next); }
+        wheelAccum = 0;
+      }
+    }, 200);
+  }, { passive: false });
 }
 
 let whereBuilt = false;
@@ -119,25 +210,9 @@ function buildWhere() {
   where.innerHTML = 'עמוד <input id="pgNum" type="text" inputmode="none" aria-label="עמוד" style="width:3em;text-align:center"> מתוך <span id="pgTotal"></span><span id="dafWrap" style="display:none"> · דף <input id="dafNum" type="text" inputmode="none" aria-label="דף" style="width:3em;text-align:center"> מתוך <span id="dafTotal"></span></span>';
   whereBuilt = true;
 
-  const jumpTo = (pageIdx) => {
-    if (pageIdx < 0 || pageIdx >= src.n) return;
-    if (busy || flip || rip) return;
-    if (S.order.indexOf(pageIdx) >= 0) {
-      if (pageIdx === S.cur) return;
-      mark();
-      S.cur = pageIdx;
-      sel = null;
-      focusBook();          // zoom to the notebook spread, not the whole desk
-      changed();
-    } else {
-      const sh = S.sheets.find(s => s.i === pageIdx);
-      if (sh) { sel = pageIdx; focus(sh, pageIdx); changed(); }
-    }
-  };
-
   const pg = $('pgNum'), daf = $('dafNum');
-  makeSpinner(pg, 1, () => Math.max(1, src.n), v => { const idx = v - 1; if (idx >= 0 && idx < src.n) jumpTo(idx); });
-  makeSpinner(daf, 1, () => Math.max(1, S.order.length), v => { if (v >= 1 && v <= S.order.length) jumpTo(S.order[v - 1]); });
+  makeSpinner(pg, 1, () => Math.max(1, src.n), v => { const idx = v - 1; if (idx >= 0 && idx < src.n) jumpToPage(idx); });
+  makeSpinner(daf, 1, () => Math.max(1, S.order.length), v => { if (v >= 1 && v <= S.order.length) jumpToPage(S.order[v - 1]); });
 }
   
 /* ---------- small helpers ---------- */
@@ -422,9 +497,10 @@ async function turn(d) {
   flip = d > 0 ? { i: S.cur, under: to, t: 0 } : { i: to, under: S.cur, t: 1 };
   await endFlip(d, true);
 }
-async function endFlip(d, go) {
+async function endFlip(d, go, fast) {
   busy = true; const f = flip, a = f.t, b = (d > 0) === go ? 1 : 0;
-  await tween(120 + 330 * Math.abs(b - a), t => { f.t = lerp(a, b, t); });
+  const dur = fast ? 80 : (120 + 330 * Math.abs(b - a));
+  await tween(dur, t => { f.t = lerp(a, b, t); });
   if (flip === f) { flip = null; if (go) { S.cur = d > 0 ? f.under : f.i; clock = bits[S.cur]?.cv ? null : { t: performance.now(), what: 'page' }; if (!clock) timing('page', 0); } } busy = false; changed();
 }
 function pull(pose) {                             // the page leaves the notebook and becomes a sheet
@@ -470,7 +546,7 @@ function giveBack(i, where) {
   S.cur = makeCur ? i : current;
 
   sel = null;
-  fit();          // re-frame so the new spread is actually visible
+  focusBook();    // zoom to the notebook spread, not the whole desk
   changed();
 }
 async function quarter(i) {
@@ -546,6 +622,7 @@ function rub(i, q) {
     if (Math.hypot(q.x - lerp(x, x1, t), q.y - lerp(y, y1, t)) < r + s.w / 2) return false; } return true; });
   if (keep.length < list.length) { if (drag.was) { mark(drag.was); drag.was = null; } S.ink[i] = keep; dirty(); }
 }
+stage.addEventListener('pointermove', e => { lastPointerWorld = world(at(e)); }, { passive: true });
 stage.addEventListener('pointermove', e => {
   const old = pts.get(e.pointerId); if (!old) return; const p = at(e); p.pen = old.pen; pts.set(e.pointerId, p);
   if (pinch) { if (pts.size < 2) return; movePair(); dirty(); return; }
@@ -594,8 +671,17 @@ function tapped(t) {
   if (l && t.t - l.t < 380 && Math.hypot(t.x - l.x, t.y - l.y) < 30) { lastTap = null; sel = null; h && !(wideOf(h.o, h.i) * view.z > vw * .84 || tallOf(h.o, h.i) * view.z > vh * .8) ? focus(h.o, h.i) : fit(); }
   dirty();
 }
-stage.addEventListener('wheel', e => { e.preventDefault(); const p = at(e); zoomAt(p.x, p.y, view.z * Math.exp(-clamp(e.deltaY * (e.deltaMode ? 30 : 1), -120, 120) * (e.ctrlKey ? .01 : .0025))); }, { passive: false });
-for (const n of ['gesturestart', 'touchmove']) stage.addEventListener(n, e => e.preventDefault(), { passive: false });
+stage.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) {
+    const p = at(e);
+    zoomAt(p.x, p.y, view.z * Math.exp(-clamp(e.deltaY * (e.deltaMode ? 30 : 1), -120, 120) * .01));
+    return;
+  }
+  if (Math.abs(e.deltaY) < 0.5) return;
+  if (e.deltaY > 0) queueLeaf(fwd());
+  else queueLeaf(bwd());
+}, { passive: false });
 stage.addEventListener('contextmenu', e => e.preventDefault());
 
 /* ---------- opening a file ---------- */
@@ -819,9 +905,22 @@ addEventListener('keydown', e => {
   if ($('ask').open) return;
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
   if (e.key === 'Escape') { $('menu').hidden = true; sel = null; dirty(); }
-  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); undo(); } if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === 'ArrowLeft') turn(S.spine < 0 ? 1 : -1); if (e.key === 'ArrowRight') turn(S.spine < 0 ? -1 : 1); if (e.code === 'KeyT') tearNow();
-  if (e.key === '+' || e.key === '=') zoomAt(vw / 2, vh / 2, view.z * 1.25); if (e.key === '-') zoomAt(vw / 2, vh / 2, view.z / 1.25);
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); undo(); }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+  switch (e.key) {
+    case 'ArrowLeft':  turn(fwd()); break;
+    case 'ArrowRight': turn(bwd()); break;
+    case 'ArrowUp':    e.preventDefault(); tearLeft(); break;
+    case 'ArrowDown':  e.preventDefault(); tearRight(); break;
+    case 'Home':       e.preventDefault(); if (S.order.length) jumpToPage(S.order[0]); break;
+    case 'End':        e.preventDefault(); if (S.order.length) jumpToPage(S.order[S.order.length - 1]); break;
+    case 'PageDown':   e.preventDefault(); queueLeaf(fwd()); break;
+    case 'PageUp':     e.preventDefault(); queueLeaf(bwd()); break;
+    case '+': case '=': zoomAt(vw / 2, vh / 2, view.z * 1.25); break;
+    case '-':           zoomAt(vw / 2, vh / 2, view.z / 1.25); break;
+  }
+  if (e.code === 'KeyT') tearNow();
 });
 for (const n of ['dragover', 'drop']) addEventListener(n, e => { e.preventDefault(); if (n === 'drop') choose(e.dataTransfer?.files[0]); });
 
