@@ -287,10 +287,28 @@ async function tearNow() {
   busy = false; changed(); const left = (to.x - p.w / 2) * view.z + view.x, right = (to.x + p.w / 2) * view.z + view.x;
   if (tool === 'hand' && ((to.y + p.h / 2) * view.z + view.y > vh || left < 0 || right > vw)) fit();
 }
-function giveBack(i, where) {                     // 'home': by its number; 'before' / 'after': next to the page the notebook is open at
-  if (busy || flip || rip) return; mark(); let k = 0;
-  if (where === 'home') k = S.order.indexOf(Math.max(-1, ...S.order.filter(v => v < i))) + 1; else if (S.cur >= 0) k = S.order.indexOf(S.cur) + (where === 'after');
-  S.order = [...S.order.slice(0, k), i, ...S.order.slice(k)]; S.sheets = S.sheets.filter(s => s.i !== i); S.cur = i; sel = null; changed();
+function giveBack(i, where) { // 'home': by its number; 'before' / 'after': next to the page the notebook is open at
+  if (busy || flip || rip) return;
+  mark();
+
+  const current = S.cur;
+  let k = 0;
+
+  if (where === 'home') {
+    k = S.order.indexOf(Math.max(-1, ...S.order.filter(v => v < i))) + 1;
+  } else if (current >= 0) {
+    k = S.order.indexOf(current) + (where === 'after' ? 1 : 0);
+  }
+
+  S.order = [...S.order.slice(0, k), i, ...S.order.slice(k)];
+  S.sheets = S.sheets.filter(s => s.i !== i);
+
+  // Keep the page that was open as the main page.
+  // In English, a page inserted before it appears on the left.
+  S.cur = current >= 0 && where !== 'home' ? current : i;
+
+  sel = null;
+  changed();
 }
 async function quarter(i) {
   const s = S.sheets.find(q => q.i === i); if (!s || busy) return; mark(); busy = true; const a = s.r, b = (Math.round(a / (Math.PI / 2)) + 1) * Math.PI / 2;
