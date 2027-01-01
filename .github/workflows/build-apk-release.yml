@@ -62,7 +62,6 @@ jobs:
           npx cap add android
           npx cap sync android
 
-
       - name: Add Android Save File plugin
         run: |
           PKG=android/app/src/main/java/com/tamid/pdftear
@@ -77,21 +76,26 @@ jobs:
           import android.util.Base64;
 
           import androidx.activity.result.ActivityResult;
+
           import com.getcapacitor.*;
           import com.getcapacitor.annotation.*;
 
           import java.io.OutputStream;
-          import java.util.concurrent.ExecutorService;
-          import java.util.concurrent.Executors;
 
           @CapacitorPlugin(name = "SaveFile")
           public class SaveFilePlugin extends Plugin {
 
-              private final ExecutorService executor =
-                  Executors.newSingleThreadExecutor();
+              private OutputStream output;
 
               @PluginMethod
-              public void save(PluginCall call) {
+              public void begin(PluginCall call) {
+                  if (output != null) {
+                      try {
+                          output.close();
+                      } catch (Exception ignored) {}
+                      output = null;
+                  }
+
                   Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                   intent.addCategory(Intent.CATEGORY_OPENABLE);
                   intent.setType("application/octet-stream");
@@ -100,11 +104,11 @@ jobs:
                       call.getString("filename", "session.tear")
                   );
 
-                  startActivityForResult(call, intent, "saveResult");
+                  startActivityForResult(call, intent, "beginResult");
               }
 
               @ActivityCallback
-              private void saveResult(PluginCall call, ActivityResult result) {
+              private void beginResult(PluginCall call, ActivityResult result) {
                   if (call == null) return;
 
                   Uri uri = result.getData() == null
@@ -117,36 +121,88 @@ jobs:
                       return;
                   }
 
+                  try {
+                      output = getContext()
+                          .getContentResolver()
+                          .openOutputStream(uri, "w");
+
+                      if (output == null) {
+                          throw new Exception("Cannot open destination file");
+                      }
+
+                      JSObject response = new JSObject();
+                      response.put("cancelled", false);
+                      call.resolve(response);
+
+                  } catch (Exception e) {
+                      closeOutput();
+                      call.reject("Could not create file: " + e.getMessage());
+                  }
+              }
+
+              @PluginMethod
+              public void writeChunk(PluginCall call) {
                   String data = call.getString("data");
 
-                  if (data == null) {
-                      call.reject("Missing file data");
+                  if (output == null) {
+                      call.reject("No active save operation");
                       return;
                   }
 
-                  executor.execute(() -> {
-                      try {
-                          byte[] bytes = Base64.decode(data, Base64.DEFAULT);
+                  if (data == null || data.isEmpty()) {
+                      call.reject("Empty data chunk");
+                      return;
+                  }
 
-                          try (OutputStream out =
-                              getContext().getContentResolver().openOutputStream(uri)) {
+                  try {
+                      byte[] bytes = Base64.decode(data, Base64.DEFAULT);
 
-                              if (out == null) {
-                                  throw new Exception("Cannot open destination");
-                              }
-
-                              out.write(bytes);
-                              out.flush();
-                          }
-
-                          JSObject response = new JSObject();
-                          response.put("cancelled", false);
-                          call.resolve(response);
-
-                      } catch (Exception e) {
-                          call.reject("Save failed: " + e.getMessage());
+                      if (bytes.length == 0) {
+                          call.reject("Decoded data chunk is empty");
+                          return;
                       }
-                  });
+
+                      output.write(bytes);
+                      call.resolve();
+
+                  } catch (Exception e) {
+                      closeOutput();
+                      call.reject("Write failed: " + e.getMessage());
+                  }
+              }
+
+              @PluginMethod
+              public void finish(PluginCall call) {
+                  if (output == null) {
+                      call.reject("No active save operation");
+                      return;
+                  }
+
+                  try {
+                      output.flush();
+                      output.close();
+                      output = null;
+                      call.resolve();
+
+                  } catch (Exception e) {
+                      closeOutput();
+                      call.reject("Could not finish saving: " + e.getMessage());
+                  }
+              }
+
+              @PluginMethod
+              public void abort(PluginCall call) {
+                  closeOutput();
+                  call.resolve();
+              }
+
+              private void closeOutput() {
+                  if (output != null) {
+                      try {
+                          output.close();
+                      } catch (Exception ignored) {}
+                      output = null;
+                  }
               }
           }
           JAVA
@@ -165,6 +221,7 @@ jobs:
               }
           }
           JAVA
+
       - name: Decode signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
